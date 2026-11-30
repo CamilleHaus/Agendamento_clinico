@@ -31,6 +31,11 @@ export function clinicDateISO(instant: Date = new Date()): string {
   return `${part('year')}-${part('month')}-${part('day')}`;
 }
 
+/** Calendar date in Brasília for the given ISO instant, e.g. "22/12/2026". */
+export function formatClinicDate(iso: string): string {
+  return clinicDateISO(new Date(iso)).split('-').reverse().join('/');
+}
+
 const offsetProbe = new Intl.DateTimeFormat('en-US', {
   timeZone: CLINIC_TIME_ZONE,
   hourCycle: 'h23',

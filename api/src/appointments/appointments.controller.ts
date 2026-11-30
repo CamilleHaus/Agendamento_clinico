@@ -7,8 +7,12 @@ export class AppointmentsController {
   constructor(private readonly appointments: AppointmentsService) {}
 
   @Get()
-  findAll(@Query('professionalId') professionalId?: string, @Query('date') date?: string) {
-    return this.appointments.findAll({ professionalId, date });
+  findAll(
+    @Query('professionalId') professionalId?: string,
+    @Query('date') date?: string,
+    @Query('patientId') patientId?: string,
+  ) {
+    return this.appointments.findAll({ professionalId, date, patientId });
   }
 
   @Get(':id')

@@ -65,11 +65,34 @@ npm test          # unitários (Vitest + Testing Library), rodam em vários fuso
 | GET | `/professionals/:id` | 404 se não existir |
 | GET | `/patients?q=` | lista; `q` filtra por nome (case-insensitive) |
 | GET | `/patients/:id` | 404 se não existir |
-| POST | `/patients` | valida com `class-validator` |
-| GET | `/appointments?professionalId=&date=YYYY-MM-DD` | lista e filtra (`date` = dia no horário de Brasília) |
+| POST | `/patients` | cadastra; aplica as [regras de pacientes](#regras-de-pacientes) |
+| PATCH | `/patients/:id` | edição parcial de `name`, `phone`, `birthDate`, com as mesmas regras; 404 se não existir |
+| GET | `/appointments?professionalId=&patientId=&date=YYYY-MM-DD` | lista e filtra (`date` = dia no horário de Brasília) |
 | GET | `/appointments/:id` | 404 se não existir |
 | POST | `/appointments` | cria com status `scheduled` |
 | PATCH | `/appointments/:id/cancel` | muda status para `cancelled` |
+
+### Regras de pacientes
+
+Valem no cadastro e na edição (na edição, só para os campos enviados):
+
+- **Telefone:** 10 ou 11 dígitos, contando só os números; aceita máscara com espaços, parênteses, hífen e ponto (ex.: `(00) 00000-0000` ou `00000000000`). Senão, 400. É guardado exatamente como foi enviado.
+- **Nascimento:** data real no formato `AAAA-MM-DD`, não futura e de no máximo 120 anos atrás, pelo calendário de Brasília. Senão, 400.
+- **Telefone duplicado:** não pode haver outro paciente com o mesmo telefone, comparando só os dígitos (`(00) 00000-0001` = `00000000001`). Senão, 409 dizendo de quem é o telefone. Na edição, o próprio telefone do paciente não conta como conflito.
+- Se telefone e nascimento forem inválidos ao mesmo tempo, o 400 traz as duas mensagens em lista.
+
+## Telas (web)
+
+| Rota | O que faz |
+|---|---|
+| `/agenda?date=` | consultas do dia, por profissional |
+| `/agendamentos/novo` | nova consulta |
+| `/pacientes?q=` | lista e busca; o nome leva à página do paciente; link "Novo paciente" |
+| `/pacientes/novo` | cadastro de paciente; ao salvar, volta para a lista |
+| `/pacientes/[id]` | dados do paciente, botão Editar e histórico de consultas (passadas, futuras e canceladas, com data e hora em Brasília); paciente inexistente mostra "Paciente não encontrado" |
+| `/pacientes/[id]/editar` | edição do paciente; ao salvar, volta para a página do paciente |
+
+Os formulários mostram as mensagens de erro da API (uma só ou em lista).
 
 ## Variáveis de ambiente (web)
 

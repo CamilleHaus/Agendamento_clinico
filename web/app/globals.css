@@ -206,3 +206,33 @@ th {
 ul.error {
   padding-left: 30px;
 }
+
+.toolbar h1 {
+  margin: 0;
+  margin-right: auto;
+}
+
+.form .actions {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+
+.form .row.two {
+  grid-template-columns: repeat(2, 1fr);
+}
+
+.details {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 6px 16px;
+  margin: 0 0 24px;
+}
+
+.details dt {
+  font-weight: 600;
+}
+
+.details dd {
+  margin: 0;
+}

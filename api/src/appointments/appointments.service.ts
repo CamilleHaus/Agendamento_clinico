@@ -40,9 +40,10 @@ export class AppointmentsService {
     private readonly professionals: ProfessionalsService,
   ) {}
 
-  findAll(filter: { professionalId?: string; date?: string }) {
+  findAll(filter: { professionalId?: string; date?: string; patientId?: string }) {
     return this.items
       .filter((a) => !filter.professionalId || a.professionalId === filter.professionalId)
+      .filter((a) => !filter.patientId || a.patientId === filter.patientId)
       // `date` is a calendar day in Brasília, not in UTC: 22:30 BRT on 19/11 is
       // already 01:30Z on 20/11, but belongs to the clinic's 19/11.
       .filter((a) => !filter.date || clinicDate(startOf(a)) === filter.date)

@@ -121,4 +121,67 @@ describe('API (e2e)', () => {
       await post({ ...valid, patientId: 'pat-6' }).expect(201);
     });
   });
+
+  describe('patients', () => {
+    // Frozen clock (13/11/2026 09:00 BRT): "today" for the birth date rules.
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ['Date'] });
+      vi.setSystemTime(new Date('2026-11-13T12:00:00.000Z'));
+    });
+
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    const server = () => request(app.getHttpServer());
+    const valid = { name: 'Paciente Teste 21', phone: '(00) 00000-0021', birthDate: '1990-01-01' };
+
+    it('POST /patients 201 for a valid patient, then listed', async () => {
+      const res = await server().post('/patients').send(valid).expect(201);
+      expect(res.body).toMatchObject(valid);
+      const list = await server().get('/patients?q=Teste 21').expect(200);
+      expect(list.body).toEqual([res.body]);
+    });
+
+    it.each([
+      [{ phone: '1234' }, 'O telefone (phone) deve ter 10 ou 11 dígitos, com DDD (ex.: (00) 00000-0000).'],
+      [{ birthDate: '2030-01-01' }, 'A data de nascimento (birthDate) não pode ser uma data futura.'],
+      [{ birthDate: '1890-01-01' }, 'A data de nascimento (birthDate) não pode ser de mais de 120 anos atrás.'],
+    ])('POST /patients 400 for %o', async (change, message) => {
+      const res = await server().post('/patients').send({ ...valid, ...change }).expect(400);
+      expect(res.body).toEqual({ statusCode: 400, error: 'Bad Request', message });
+    });
+
+    it.each(['(00) 00000-0001', '00000000001'])('POST /patients 409 for the phone of pat-1 (%s)', async (phone) => {
+      const res = await server().post('/patients').send({ ...valid, phone }).expect(409);
+      expect(res.body.message).toBe(`O telefone ${phone} já está cadastrado para Paciente Teste 01.`);
+    });
+
+    it('PATCH /patients/:id edits only the fields sent', async () => {
+      await server().patch('/patients/pat-5').send({ name: 'Paciente Teste 05 Editado' }).expect(200);
+      const res = await server().get('/patients/pat-5').expect(200);
+      expect(res.body).toEqual({ id: 'pat-5', name: 'Paciente Teste 05 Editado', phone: '(00) 00000-0005', birthDate: '1990-01-01' });
+    });
+
+    it('PATCH /patients/:id: own phone 200, another patient’s phone 409, invalid data 400, unknown 404', async () => {
+      await server().patch('/patients/pat-5').send({ phone: '(00) 00000-0005' }).expect(200);
+      await server().patch('/patients/pat-5').send({ phone: '(00) 00000-0001' }).expect(409);
+      await server().patch('/patients/pat-5').send({ birthDate: '2030-01-01' }).expect(400);
+      await server().patch('/patients/pat-999').send({ name: 'Paciente Teste 99' }).expect(404);
+    });
+
+    it('PATCH /patients/:id rejects null and empty values (400)', async () => {
+      const res = await server().patch('/patients/pat-5').send({ name: '', phone: null }).expect(400);
+      expect(res.body.message).toEqual([
+        'O nome (name) é obrigatório.',
+        'O telefone (phone) é obrigatório.',
+        'O telefone (phone) deve ser um texto.',
+      ]);
+    });
+
+    it('GET /appointments?patientId= lists the patient’s history', async () => {
+      const res = await server().get('/appointments?patientId=pat-5').expect(200);
+      expect(res.body.map((a: { id: string }) => a.id)).toEqual(['apt-4', 'apt-23']);
+    });
+  });
 });
