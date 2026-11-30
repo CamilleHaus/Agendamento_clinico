@@ -16,6 +16,8 @@ export default function RootLayout({ children }: LayoutProps<'/'>) {
           <nav>
             <Link href="/agenda">Agenda</Link>
             <Link href="/pacientes">Pacientes</Link>
+            <Link href="/profissionais">Profissionais</Link>
+            <Link href="/relatorios">Relatórios</Link>
             <Link href="/agendamentos/novo" className="button">
               Nova consulta
             </Link>

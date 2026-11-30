@@ -2,8 +2,10 @@ import { Suspense } from 'react';
 import Link from 'next/link';
 import { connection } from 'next/server';
 import { apiGet } from '@/lib/api';
-import { STATUS_LABEL, type Appointment, type Patient, type Professional } from '@/lib/types';
+import { STATUS_LABEL, type Appointment, type Patient, type Professional, type ScheduleBlock } from '@/lib/types';
 import { clinicDateISO, formatClinicTime } from '@/lib/clinic-time';
+import AppointmentActions from '@/components/AppointmentActions';
+import DayNotices from '@/components/DayNotices';
 
 function shiftDate(date: string, days: number) {
   const d = new Date(`${date}T12:00:00Z`);
@@ -17,10 +19,11 @@ async function Agenda({ searchParams }: { searchParams: PageProps<'/agenda'>['se
   if (typeof raw !== 'string') await connection();
   const date = typeof raw === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(raw) ? raw : clinicDateISO();
 
-  const [professionals, appointments, patients] = await Promise.all([
+  const [professionals, appointments, patients, blocks] = await Promise.all([
     apiGet<Professional[]>('/professionals'),
     apiGet<Appointment[]>(`/appointments?date=${date}`),
     apiGet<Patient[]>('/patients'),
+    apiGet<ScheduleBlock[]>(`/blocks?from=${date}&to=${date}`),
   ]);
   const patientName = new Map(patients.map((p) => [p.id, p.name]));
 
@@ -44,6 +47,7 @@ async function Agenda({ searchParams }: { searchParams: PageProps<'/agenda'>['se
               <p className="muted">
                 {pro.specialty} · {pro.workStart}–{pro.workEnd}
               </p>
+              <DayNotices professional={pro} date={date} blocks={blocks} />
               {items.length === 0 ? (
                 <p className="muted">Nenhuma consulta.</p>
               ) : (
@@ -53,6 +57,10 @@ async function Agenda({ searchParams }: { searchParams: PageProps<'/agenda'>['se
                       <span className="time">{formatClinicTime(a.startsAt)}</span>
                       <span>{patientName.get(a.patientId) ?? a.patientId}</span>
                       <span className="badge">{STATUS_LABEL[a.status]}</span>
+                      <AppointmentActions
+                        appointment={a}
+                        description={`${patientName.get(a.patientId) ?? a.patientId} às ${formatClinicTime(a.startsAt)}`}
+                      />
                     </li>
                   ))}
                 </ul>

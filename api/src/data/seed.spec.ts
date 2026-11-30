@@ -1,4 +1,4 @@
-import { appointments, buildAppointments, nextMonday, seedAnchorDate } from './seed.js';
+import { appointments, buildAppointments, buildScheduleBlocks, nextMonday, scheduleBlocks, seedAnchorDate } from './seed.js';
 
 const HOUR_MS = 3_600_000;
 
@@ -62,5 +62,25 @@ describe('seed dates', () => {
     const layout = (list: typeof base) =>
       list.map((a) => [a.id, a.patientId, a.professionalId, a.durationMinutes, a.status, a.notes]);
     expect(layout(later)).toEqual(layout(base));
+  });
+
+  it('the seed blocks fall on 07/12 (whole clinic) and 14-18/12/2026 (pro-2) with the test anchor', () => {
+    expect(scheduleBlocks).toEqual([
+      { id: 'blk-1', professionalId: null, startsAt: '2026-12-07T03:00:00.000Z', endsAt: '2026-12-08T03:00:00.000Z', reason: 'Feriado (exemplo)', createdAt: '2026-11-08T12:00:00.000Z' },
+      { id: 'blk-2', professionalId: 'pro-2', startsAt: '2026-12-14T03:00:00.000Z', endsAt: '2026-12-19T03:00:00.000Z', reason: 'Férias (exemplo)', createdAt: '2026-11-08T12:01:00.000Z' },
+    ]);
+  });
+
+  it('the seed blocks never go stale either: at any hour they are ahead, created in the past, and on whole Brasília weekdays', () => {
+    const problems: string[] = [];
+    for (let hour = 0; hour < 24 * 21; hour++) {
+      const now = new Date(Date.parse('2026-11-30T00:00:00.000Z') + hour * HOUR_MS);
+      for (const b of buildScheduleBlocks(nextMonday(now))) {
+        if (Date.parse(b.startsAt) <= now.getTime()) problems.push(`${now.toISOString()} ${b.id} starts in the past`);
+        if (Date.parse(b.createdAt) >= now.getTime()) problems.push(`${now.toISOString()} ${b.id} created in the future`);
+        if (!b.startsAt.endsWith('T03:00:00.000Z') || !b.endsAt.endsWith('T03:00:00.000Z')) problems.push(`${b.id} not whole days`);
+      }
+    }
+    expect(problems).toEqual([]);
   });
 });

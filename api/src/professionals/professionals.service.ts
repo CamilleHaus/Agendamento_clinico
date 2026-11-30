@@ -4,7 +4,7 @@ import { Professional } from './professional.entity.js';
 
 @Injectable()
 export class ProfessionalsService {
-  private items: Professional[] = seed.map((p) => ({ ...p }));
+  private items: Professional[] = seed.map((p) => ({ ...p, workDays: [...p.workDays] }));
 
   findAll() {
     return this.items;

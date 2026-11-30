@@ -1,4 +1,4 @@
-import { clinicDateISO, clinicDateTimeToUTC, formatClinicTime } from './clinic-time';
+import { clinicDateISO, clinicDateTimeToUTC, formatClinicDate, formatClinicTime } from './clinic-time';
 import { describeInEachTimeZone } from '@/test/time-zones';
 
 describeInEachTimeZone('clinic-time', () => {
@@ -13,6 +13,16 @@ describeInEachTimeZone('clinic-time', () => {
       ['2026-11-19T09:30:00-03:00', '09:30'], // an explicit offset is honoured as well
     ])('%s -> %s', (iso, expected) => {
       expect(formatClinicTime(iso)).toBe(expected);
+    });
+  });
+
+  describe('formatClinicDate', () => {
+    it.each([
+      ['2026-12-22T13:00:00.000Z', '22/12/2026'],
+      ['2026-11-20T01:30:00.000Z', '19/11/2026'], // 22:30 BRT, already 20/11 in UTC
+      ['2027-01-01T02:59:00.000Z', '31/12/2026'], // 23:59 BRT on new year's eve
+    ])('%s -> %s', (iso, expected) => {
+      expect(formatClinicDate(iso)).toBe(expected);
     });
   });
 

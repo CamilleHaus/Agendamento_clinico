@@ -31,6 +31,16 @@ export function clinicDateISO(instant: Date = new Date()): string {
   return `${part('year')}-${part('month')}-${part('day')}`;
 }
 
+/** ISO weekday (1 = Monday ... 7 = Sunday) of a calendar day "YYYY-MM-DD" (no timezone involved). */
+export function isoWeekdayOf(day: string): number {
+  return new Date(`${day}T00:00:00.000Z`).getUTCDay() || 7;
+}
+
+/** Calendar date in Brasília for the given ISO instant, e.g. "22/12/2026". */
+export function formatClinicDate(iso: string): string {
+  return clinicDateISO(new Date(iso)).split('-').reverse().join('/');
+}
+
 const offsetProbe = new Intl.DateTimeFormat('en-US', {
   timeZone: CLINIC_TIME_ZONE,
   hourCycle: 'h23',

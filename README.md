@@ -25,6 +25,7 @@ As datas das consultas do seed são relativas a uma segunda-feira "âncora", par
 
 - **Consultas agendadas:** de segunda a sexta da semana da âncora.
 - **Consultas realizadas e canceladas antigas:** terça e quarta, duas semanas antes da âncora.
+- **Bloqueios de agenda:** feriado da clínica inteira na segunda âncora + 21 dias (`blk-1`) e férias do `pro-2` de âncora + 28 a âncora + 32, segunda a sexta (`blk-2`). Com `SEED_ANCHOR_DATE=2027-01-04`: feriado em 25/01/2027 e férias de 01/02 a 05/02/2027.
 - **Âncora padrão:** a próxima segunda-feira depois de hoje (horário de Brasília). Ex.: em 30/11/2026, a âncora é 07/12/2026 e a agenda tem consultas de 07/12 a 11/12.
 
 Para fixar as datas, defina `SEED_ANCHOR_DATE` (AAAA-MM-DD) ao iniciar a API. Os testes usam `2026-11-16`, já configurado em `api/vitest.config.ts` e `api/vitest.config.e2e.ts`. Para reproduzir os mesmos dados dos testes com a API rodando:
@@ -61,15 +62,79 @@ npm test          # unitários (Vitest + Testing Library), rodam em vários fuso
 
 | Método | Rota | Comportamento |
 |---|---|---|
-| GET | `/professionals` | lista todos |
+| GET | `/professionals` | lista todos, com `workDays` (dias da semana ISO: 1 = segunda … 7 = domingo) |
 | GET | `/professionals/:id` | 404 se não existir |
 | GET | `/patients?q=` | lista; `q` filtra por nome (case-insensitive) |
 | GET | `/patients/:id` | 404 se não existir |
-| POST | `/patients` | valida com `class-validator` |
-| GET | `/appointments?professionalId=&date=YYYY-MM-DD` | lista e filtra (`date` = dia no horário de Brasília) |
+| POST | `/patients` | cadastra; aplica as [regras de pacientes](#regras-de-pacientes) |
+| PATCH | `/patients/:id` | edição parcial de `name`, `phone`, `birthDate`, com as mesmas regras; 404 se não existir |
+| GET | `/appointments?professionalId=&patientId=&date=YYYY-MM-DD` | lista e filtra (`date` = dia no horário de Brasília) |
 | GET | `/appointments/:id` | 404 se não existir |
 | POST | `/appointments` | cria com status `scheduled` |
+| PATCH | `/appointments/:id/reschedule` | `{ "startsAt": "<ISO com fuso>" }`; muda só data e hora, mantendo o ID (ver abaixo) |
 | PATCH | `/appointments/:id/cancel` | muda status para `cancelled` |
+| GET | `/blocks?professionalId=&from=&to=` | bloqueios de agenda; `from`/`to` são dias de Brasília (`AAAA-MM-DD`, inclusivos; 400 se inválidos); com `professionalId`, inclui os da clínica inteira |
+| POST | `/blocks` | `{ professionalId?: string \| null, startsAt, endsAt, reason }`; `null` ou ausente = clínica inteira (ver abaixo) |
+| DELETE | `/blocks/:id` | 204; 404 se não existir |
+| GET | `/reports/occupancy?from=&to=` | relatório de ocupação; `from`/`to` são dias de Brasília (`AAAA-MM-DD`, inclusivos), obrigatórios, com `from <= to` e no máximo 92 dias; senão, 400 (ver abaixo) |
+
+### Regras de agendamento
+
+Valem no cadastro (`POST /appointments`) e na remarcação (`PATCH /appointments/:id/reschedule`), pelo mesmo método do service:
+
+- paciente e profissional existem (400);
+- não no passado (400);
+- cai num dia da semana (em Brasília) em que o profissional atende, `workDays` (400, dizendo os dias de atendimento);
+- começa e termina dentro do expediente do profissional, em horário de Brasília (400);
+- não se sobrepõe a um bloqueio do profissional nem da clínica inteira (409, com o motivo e o período do bloqueio);
+- sem sobreposição com outra consulta do profissional nem do paciente (409). Intervalos semiabertos: consultas encostadas não se sobrepõem; canceladas não bloqueiam; na remarcação, a própria consulta não conta como conflito.
+
+Na remarcação, profissional, paciente, duração e observações ficam iguais. Só consultas `scheduled` podem ser remarcadas: cancelada ou concluída dá 409, e consulta inexistente dá 404.
+
+### Bloqueios de agenda
+
+Um bloqueio (`ScheduleBlock`) tira um período da agenda de um profissional (folga, reunião, férias) ou da clínica inteira (`professionalId: null`, por exemplo feriados). Os horários ficam em UTC, e o período é semiaberto `[startsAt, endsAt)`: uma consulta encostada no fim do bloqueio é permitida.
+
+`POST /blocks`:
+
+- `endsAt` precisa ser depois de `startsAt`, `reason` não pode ser vazio e o profissional precisa existir; senão, 400.
+- Se houver consultas **agendadas** do profissional (ou de qualquer profissional, se o bloqueio for da clínica) no período, dá 409. O `message` lista as consultas afetadas (ID, paciente, profissional, data e hora em Brasília), e `appointments` traz os mesmos dados estruturados. Elas precisam ser remarcadas ou canceladas antes. Consultas canceladas e concluídas não impedem o bloqueio.
+
+### Relatório de ocupação
+
+`GET /reports/occupancy` devolve `{ from, to, professionals: [...], total }`, com uma linha por profissional (`professionalId`, `professionalName`) e a linha de total. Cada linha traz:
+
+- `availableMinutes`: soma de `workEnd − workStart` nos dias do período que estão no `workDays` do profissional, menos a parte desse expediente coberta por bloqueios do profissional ou da clínica (bloqueios sobrepostos contam uma vez só);
+- `bookedMinutes`: soma das durações das consultas **agendadas e concluídas** que começam no período (dia de Brasília);
+- `occupancyRate`: `bookedMinutes / availableMinutes` em percentual, com 1 casa decimal (`0` quando `availableMinutes` é 0). No total, é calculado sobre as somas, não pela média das linhas;
+- `scheduled`, `completed`, `cancelled`: contagem das consultas que começam no período, por status.
+
+O módulo `reports` só lê os services de profissionais, consultas e bloqueios.
+
+### Regras de pacientes
+
+Valem no cadastro e na edição (na edição, só para os campos enviados):
+
+- **Telefone:** 10 ou 11 dígitos, contando só os números; aceita máscara com espaços, parênteses, hífen e ponto (ex.: `(00) 00000-0000` ou `00000000000`). Senão, 400. É guardado exatamente como foi enviado.
+- **Nascimento:** data real no formato `AAAA-MM-DD`, não futura e de no máximo 120 anos atrás, pelo calendário de Brasília. Senão, 400.
+- **Telefone duplicado:** não pode haver outro paciente com o mesmo telefone, comparando só os dígitos (`(00) 00000-0001` = `00000000001`). Senão, 409 dizendo de quem é o telefone. Na edição, o próprio telefone do paciente não conta como conflito.
+- Se telefone e nascimento forem inválidos ao mesmo tempo, o 400 traz as duas mensagens em lista.
+
+## Telas (web)
+
+| Rota | O que faz |
+|---|---|
+| `/agenda?date=` | consultas do dia, por profissional; as agendadas têm **Remarcar** e **Cancelar** (com confirmação). A coluna mostra "Não atende neste dia" fora dos dias de atendimento e o período e o motivo dos bloqueios do dia |
+| `/agendamentos/novo` | nova consulta |
+| `/agendamentos/[id]/remarcar` | remarcação: paciente, profissional e duração fixos, data e hora pré-preenchidas em Brasília; ao salvar, abre a agenda do dia novo |
+| `/profissionais` | profissionais com especialidade, horário, dias de atendimento e bloqueios futuros; bloqueios da clínica inteira; formulário para criar bloqueio (horário de Brasília) e botão Remover (com confirmação) |
+| `/relatorios?from=&to=` | relatório de ocupação; período padrão: a semana atual (segunda a domingo, em Brasília); tabela por profissional mais o total e botão **Exportar CSV** (gerado no navegador, mesmas colunas, separador `;`, decimal com vírgula, UTF-8 com BOM); período inválido mostra a mensagem da API |
+| `/pacientes?q=` | lista e busca; o nome leva à página do paciente; link "Novo paciente" |
+| `/pacientes/novo` | cadastro de paciente; ao salvar, volta para a lista |
+| `/pacientes/[id]` | dados do paciente, botão Editar e histórico de consultas (passadas, futuras e canceladas, com data e hora em Brasília); paciente inexistente mostra "Paciente não encontrado" |
+| `/pacientes/[id]/editar` | edição do paciente; ao salvar, volta para a página do paciente |
+
+Os formulários mostram as mensagens de erro da API (uma só ou em lista).
 
 ## Variáveis de ambiente (web)
 

@@ -1,6 +1,7 @@
 import { Professional } from '../professionals/professional.entity.js';
 import { Patient } from '../patients/patient.entity.js';
 import { Appointment } from '../appointments/appointment.entity.js';
+import { ScheduleBlock } from '../blocks/schedule-block.entity.js';
 import { clinicDate } from '../appointments/clinic-time.js';
 
 // Dados fictícios de teste: nomes, telefones e datas são placeholders.
@@ -33,9 +34,9 @@ export function seedAnchorDate(override = process.env.SEED_ANCHOR_DATE, now: Dat
 }
 
 export const professionals: Professional[] = [
-  { id: 'pro-1', name: 'Profissional Teste A', specialty: 'Clínica geral', workStart: '08:00', workEnd: '17:00', slotMinutes: 30 },
-  { id: 'pro-2', name: 'Profissional Teste B', specialty: 'Pediatria', workStart: '09:00', workEnd: '15:00', slotMinutes: 20 },
-  { id: 'pro-3', name: 'Profissional Teste C', specialty: 'Dermatologia', workStart: '13:00', workEnd: '19:00', slotMinutes: 40 },
+  { id: 'pro-1', name: 'Profissional Teste A', specialty: 'Clínica geral', workStart: '08:00', workEnd: '17:00', slotMinutes: 30, workDays: [1, 2, 3, 4, 5, 6] },
+  { id: 'pro-2', name: 'Profissional Teste B', specialty: 'Pediatria', workStart: '09:00', workEnd: '15:00', slotMinutes: 20, workDays: [1, 2, 3, 4, 5] },
+  { id: 'pro-3', name: 'Profissional Teste C', specialty: 'Dermatologia', workStart: '13:00', workEnd: '19:00', slotMinutes: 40, workDays: [1, 2, 3, 4, 5] },
 ];
 
 export const patients: Patient[] = [
@@ -61,12 +62,16 @@ export const patients: Patient[] = [
   { id: 'pat-20', name: 'Paciente Teste 20', phone: '(00) 00000-0020', birthDate: '1952-01-01' },
 ];
 
+/** `at(day, time)`: `day` is relative to the anchor; `time` is the UTC wall clock ("11:00" = 08:00 in Brasília). */
+function atFrom(anchor: string) {
+  const anchorMs = Date.parse(`${anchor}T00:00:00.000Z`);
+  return (day: number, time: string) =>
+    `${new Date(anchorMs + day * DAY_MS).toISOString().slice(0, 10)}T${time}:00.000Z`;
+}
+
 /** Seed appointments for the week of the given anchor Monday ("YYYY-MM-DD"). */
 export function buildAppointments(anchor: string): Appointment[] {
-  const anchorMs = Date.parse(`${anchor}T00:00:00.000Z`);
-  // `day` is relative to the anchor; `time` is the UTC wall clock ("11:00" = 08:00 in Brasília).
-  const at = (day: number, time: string) =>
-    `${new Date(anchorMs + day * DAY_MS).toISOString().slice(0, 10)}T${time}:00.000Z`;
+  const at = atFrom(anchor);
 
   return [
     { id: 'apt-1', patientId: 'pat-1', professionalId: 'pro-1', startsAt: at(0, '11:00'), durationMinutes: 30, status: 'scheduled', createdAt: at(-15, '12:00') },
@@ -112,4 +117,22 @@ export function buildAppointments(anchor: string): Appointment[] {
   ];
 }
 
-export const appointments: Appointment[] = buildAppointments(seedAnchorDate());
+/**
+ * Seed schedule blocks, relative to the anchor like the appointments. Whole Brasília days run
+ * from 03:00Z to 03:00Z of the next day (Brasília = UTC-3).
+ *   blk-1: whole clinic, anchor + 21 (a Monday), "Feriado (exemplo)"
+ *   blk-2: pro-2, anchor + 28 to anchor + 32 (Monday to Friday), "Férias (exemplo)"
+ */
+export function buildScheduleBlocks(anchor: string): ScheduleBlock[] {
+  const at = atFrom(anchor);
+  return [
+    { id: 'blk-1', professionalId: null, startsAt: at(21, '03:00'), endsAt: at(22, '03:00'), reason: 'Feriado (exemplo)', createdAt: at(-8, '12:00') },
+    { id: 'blk-2', professionalId: 'pro-2', startsAt: at(28, '03:00'), endsAt: at(33, '03:00'), reason: 'Férias (exemplo)', createdAt: at(-8, '12:01') },
+  ];
+}
+
+const anchor = seedAnchorDate();
+
+export const appointments: Appointment[] = buildAppointments(anchor);
+
+export const scheduleBlocks: ScheduleBlock[] = buildScheduleBlocks(anchor);
