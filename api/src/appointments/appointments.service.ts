@@ -11,16 +11,10 @@ import { CreateAppointmentDto } from './dto/create-appointment.dto.js';
 import { RescheduleAppointmentDto } from './dto/reschedule-appointment.dto.js';
 import { PatientsService } from '../patients/patients.service.js';
 import { ProfessionalsService } from '../professionals/professionals.service.js';
-import {
-  clinicDate,
-  clinicMinutesOfDay,
-  clinicWeekday,
-  formatClinicPeriod,
-  formatClinicTime,
-  parseHHMM,
-} from './clinic-time.js';
+import { clinicDate, clinicWeekday, formatClinicPeriod, formatClinicTime } from './clinic-time.js';
 import { ScheduleBlocksStore } from '../blocks/blocks.store.js';
 import { formatWorkDays, onWeekday } from '../professionals/work-days.js';
+import { isWithinWorkHours, isWorkDay } from '../professionals/work-schedule.js';
 
 const MINUTE_MS = 60_000;
 
@@ -122,23 +116,16 @@ export class AppointmentsService {
       );
     }
 
-    // Working days are weekdays of the Brasília calendar. The working-hours check below keeps
-    // the whole appointment on the start day, so the start day is the only one to check.
-    const weekday = clinicWeekday(start);
-    if (!professional.workDays.includes(weekday)) {
+    // Working days are weekdays of the Brasília calendar.
+    if (!isWorkDay(professional, start)) {
       throw new BadRequestException(
-        `${professional.name} não atende ${onWeekday(weekday)}. ` +
+        `${professional.name} não atende ${onWeekday(clinicWeekday(start))}. ` +
           `Dias de atendimento: ${formatWorkDays(professional.workDays)}.`,
       );
     }
 
-    // Working hours are wall-clock Brasília time. Checking start + duration
-    // against workEnd also rejects appointments that would cross midnight.
-    const startMinutes = clinicMinutesOfDay(start);
-    if (
-      startMinutes < parseHHMM(professional.workStart) ||
-      startMinutes + slot.durationMinutes > parseHHMM(professional.workEnd)
-    ) {
+    // Working hours are wall-clock Brasília time.
+    if (!isWithinWorkHours(professional, start, slot.durationMinutes)) {
       throw new BadRequestException(
         `${professional.name} atende das ${professional.workStart} às ${professional.workEnd} ` +
           `(horário de Brasília). A consulta precisa começar e terminar dentro desse horário.`,

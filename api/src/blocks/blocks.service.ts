@@ -1,4 +1,4 @@
-import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { randomUUID } from 'crypto';
 import { ScheduleBlock } from './schedule-block.entity.js';
 import { ScheduleBlocksStore } from './blocks.store.js';
@@ -6,7 +6,8 @@ import { CreateBlockDto } from './dto/create-block.dto.js';
 import { AppointmentsService } from '../appointments/appointments.service.js';
 import { PatientsService } from '../patients/patients.service.js';
 import { ProfessionalsService } from '../professionals/professionals.service.js';
-import { clinicDate, clinicDayStart, formatClinicTime, formatDay } from '../appointments/clinic-time.js';
+import { clinicDayStart } from '../appointments/clinic-time.js';
+import { affectedAppointmentsConflict, scheduledCount } from '../appointments/affected-appointments.js';
 
 const DAY_MS = 86_400_000;
 const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/;
@@ -70,32 +71,16 @@ export class BlocksService {
     // Scheduled appointments must be rescheduled or cancelled first; cancelled and completed ones do not matter.
     const affected = this.appointments.scheduledOverlapping(professionalId, start, end);
     if (affected.length > 0) {
-      const describe = (a: (typeof affected)[number]) => {
-        const at = new Date(a.startsAt);
-        const patient = this.patients.findById(a.patientId)?.name ?? a.patientId;
-        const pro = this.professionals.findById(a.professionalId)?.name ?? a.professionalId;
-        return {
-          id: a.id,
-          patientId: a.patientId,
-          patientName: patient,
-          professionalId: a.professionalId,
-          professionalName: pro,
-          startsAt: a.startsAt,
-          text: `${a.id}: ${patient} com ${pro}, ${formatDay(clinicDate(at))} às ${formatClinicTime(at)}`,
-        };
-      };
-      const list = affected.map(describe);
       const who = professional ? professional.name : 'A clínica';
-      throw new ConflictException({
-        statusCode: 409,
-        error: 'Conflict',
-        message: [
-          `${who} tem ${list.length === 1 ? '1 consulta agendada' : `${list.length} consultas agendadas`} nesse período ` +
-            `(horário de Brasília). Remarque ou cancele antes de bloquear a agenda:`,
-          ...list.map((a) => a.text),
-        ],
-        appointments: list.map(({ text: _text, ...a }) => a),
-      });
+      throw affectedAppointmentsConflict(
+        `${who} tem ${scheduledCount(affected.length)} nesse período (horário de Brasília). ` +
+          `Remarque ou cancele antes de bloquear a agenda:`,
+        affected,
+        {
+          patientName: (id) => this.patients.findById(id)?.name,
+          professionalName: (id) => this.professionals.findById(id)?.name,
+        },
+      );
     }
 
     const block: ScheduleBlock = {

@@ -346,4 +346,87 @@ describe('API (e2e)', () => {
       expect(tooLong.body.message).toBe('O período pode ter no máximo 92 dias (foram pedidos 213).');
     });
   });
+
+  describe('POST and PATCH /professionals', () => {
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ['Date'] });
+      vi.setSystemTime(new Date('2026-11-13T12:00:00.000Z'));
+    });
+
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    const server = () => request(app.getHttpServer());
+    const valid = {
+      name: 'Profissional Teste D',
+      specialty: 'Cardiologia',
+      workStart: '07:00',
+      workEnd: '12:00',
+      slotMinutes: 30,
+      workDays: [2, 4],
+    };
+
+    it('201 creates a professional that can be booked, blocked and appears in the report', async () => {
+      const created = await server().post('/professionals').send(valid).expect(201);
+      expect(created.body).toEqual({ id: expect.any(String), ...valid });
+      const id = created.body.id as string;
+
+      await server()
+        .post('/appointments')
+        .send({ professionalId: id, patientId: 'pat-1', startsAt: '2026-11-17T10:00:00.000Z', durationMinutes: 30 })
+        .expect(201);
+      await server()
+        .post('/blocks')
+        .send({ professionalId: id, startsAt: '2026-11-19T10:00:00.000Z', endsAt: '2026-11-19T11:00:00.000Z', reason: 'Reunião (exemplo)' })
+        .expect(201);
+      const report = await server().get('/reports/occupancy?from=2026-11-16&to=2026-11-20').expect(200);
+      // Tuesday and Thursday 07:00-12:00 (600 min) minus the 1 h block.
+      expect(report.body.professionals.find((r: { professionalId: string }) => r.professionalId === id)).toMatchObject({
+        availableMinutes: 540,
+        bookedMinutes: 30,
+        scheduled: 1,
+      });
+    });
+
+    it('400 for invalid data, from the DTO (types) and from the rules', async () => {
+      const types = await server().post('/professionals').send({ ...valid, slotMinutes: 'trinta', workDays: 'terça' }).expect(400);
+      expect(types.body.message).toEqual([
+        'A duração padrão (slotMinutes) deve ser um número inteiro de minutos.',
+        'Os dias de atendimento (workDays) devem ser números inteiros de 1 (segunda) a 7 (domingo).',
+        'Os dias de atendimento (workDays) devem ser uma lista de números de 1 (segunda) a 7 (domingo).',
+      ]);
+      await server().post('/professionals').send({ ...valid, workStart: '12:00', workEnd: '08:00' }).expect(400);
+      await server().post('/professionals').send({ ...valid, workDays: [1, 8] }).expect(400);
+      await server().patch('/professionals/pro-1').send({ workStart: '18:00' }).expect(400);
+      await server().patch('/professionals/pro-1').send({ name: null }).expect(400);
+    });
+
+    it('409 for a duplicate name', async () => {
+      const res = await server().post('/professionals').send({ ...valid, name: '  profissional teste a  ' }).expect(409);
+      expect(res.body.message).toBe('Já existe um profissional com o nome Profissional Teste A.');
+    });
+
+    it('PATCH edits only the fields sent; 404 for an unknown professional', async () => {
+      await server().patch('/professionals/pro-2').send({ specialty: 'Pediatria geral' }).expect(200);
+      const res = await server().get('/professionals/pro-2').expect(200);
+      expect(res.body).toEqual({
+        id: 'pro-2',
+        name: 'Profissional Teste B',
+        specialty: 'Pediatria geral',
+        workStart: '09:00',
+        workEnd: '15:00',
+        slotMinutes: 20,
+        workDays: [1, 2, 3, 4, 5],
+      });
+      await server().patch('/professionals/pro-999').send({ name: 'Profissional Teste Z' }).expect(404);
+    });
+
+    it('PATCH 409 listing the scheduled appointments left out of the new schedule', async () => {
+      const res = await server().patch('/professionals/pro-1').send({ workEnd: '14:00' }).expect(409);
+      expect(res.body.appointments.map((a: { id: string }) => a.id)).toEqual(['apt-19', 'apt-26', 'apt-31', 'apt-37']);
+      expect(res.body.message[0]).toContain('Profissional Teste A tem 4 consultas agendadas fora do novo horário');
+      await server().patch('/professionals/pro-1').send({ workDays: [1, 2, 3, 4, 5] }).expect(200);
+    });
+  });
 });

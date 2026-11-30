@@ -64,6 +64,8 @@ npm test          # unitários (Vitest + Testing Library), rodam em vários fuso
 |---|---|---|
 | GET | `/professionals` | lista todos, com `workDays` (dias da semana ISO: 1 = segunda … 7 = domingo) |
 | GET | `/professionals/:id` | 404 se não existir |
+| POST | `/professionals` | `{ name, specialty, workStart, workEnd, slotMinutes, workDays }`; aplica as [regras de profissionais](#regras-de-profissionais) |
+| PATCH | `/professionals/:id` | edição parcial dos mesmos campos, validando o resultado final; 404 se não existir |
 | GET | `/patients?q=` | lista; `q` filtra por nome (case-insensitive) |
 | GET | `/patients/:id` | 404 se não existir |
 | POST | `/patients` | cadastra; aplica as [regras de pacientes](#regras-de-pacientes) |
@@ -111,6 +113,20 @@ Um bloqueio (`ScheduleBlock`) tira um período da agenda de um profissional (fol
 
 O módulo `reports` só lê os services de profissionais, consultas e bloqueios.
 
+### Regras de profissionais
+
+Valem no cadastro e na edição. Na edição, o que é validado é o resultado final: mudar só o `workEnd` também precisa respeitar o `workStart` atual.
+
+- `name` e `specialty`: texto não vazio, sem contar espaços nas pontas; são guardados sem esses espaços.
+- `workStart` e `workEnd`: `HH:MM` de `00:00` a `24:00` (horário de Brasília), com `workStart` antes de `workEnd`.
+- `slotMinutes`: inteiro de 5 a 240, múltiplo de 5. É só a duração padrão de novas consultas; mudar esse valor não afeta as consultas existentes.
+- `workDays`: lista não vazia de dias ISO de 1 (segunda) a 7 (domingo), sem repetição; é guardada em ordem.
+- Qualquer regra violada dá 400; se forem várias, a resposta traz todas em lista.
+- **Nome duplicado:** outro profissional com o mesmo nome, ignorando maiúsculas e espaços nas pontas (acentos contam), dá 409. Na edição, o próprio profissional não conflita consigo mesmo.
+- **Consultas afetadas:** se a edição de `workStart`, `workEnd` ou `workDays` deixar alguma consulta **agendada e futura** do profissional fora do novo expediente, ou num dia em que ele não atende mais, dá 409 e nada muda. A lista das consultas afetadas vem no mesmo formato do 409 de bloqueios, para remarcar ou cancelar antes. Consultas canceladas, concluídas ou passadas não impedem a mudança.
+
+Um profissional novo já pode receber consultas e bloqueios e entra no relatório de ocupação.
+
 ### Regras de pacientes
 
 Valem no cadastro e na edição (na edição, só para os campos enviados):
@@ -127,7 +143,9 @@ Valem no cadastro e na edição (na edição, só para os campos enviados):
 | `/agenda?date=` | consultas do dia, por profissional; as agendadas têm **Remarcar** e **Cancelar** (com confirmação). A coluna mostra "Não atende neste dia" fora dos dias de atendimento e o período e o motivo dos bloqueios do dia |
 | `/agendamentos/novo` | nova consulta |
 | `/agendamentos/[id]/remarcar` | remarcação: paciente, profissional e duração fixos, data e hora pré-preenchidas em Brasília; ao salvar, abre a agenda do dia novo |
-| `/profissionais` | profissionais com especialidade, horário, dias de atendimento e bloqueios futuros; bloqueios da clínica inteira; formulário para criar bloqueio (horário de Brasília) e botão Remover (com confirmação) |
+| `/profissionais/novo` | cadastro de profissional (nome, especialidade, expediente em horário de Brasília, duração padrão e dias de atendimento); ao salvar, volta para `/profissionais` |
+| `/profissionais/[id]/editar` | edição do profissional, já preenchida; mostra as mensagens da API, inclusive a lista de consultas afetadas do 409; profissional inexistente mostra "Profissional não encontrado" |
+| `/profissionais` | link "Novo profissional"; profissionais com link "Editar", especialidade, horário, dias de atendimento e bloqueios futuros; bloqueios da clínica inteira; formulário para criar bloqueio (horário de Brasília) e botão Remover (com confirmação) |
 | `/relatorios?from=&to=` | relatório de ocupação; período padrão: a semana atual (segunda a domingo, em Brasília); tabela por profissional mais o total e botão **Exportar CSV** (gerado no navegador, mesmas colunas, separador `;`, decimal com vírgula, UTF-8 com BOM); período inválido mostra a mensagem da API |
 | `/pacientes?q=` | lista e busca; o nome leva à página do paciente; link "Novo paciente" |
 | `/pacientes/novo` | cadastro de paciente; ao salvar, volta para a lista |

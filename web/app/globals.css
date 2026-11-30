@@ -330,3 +330,32 @@ button.link.danger {
   font-weight: 600;
   background: #f9fafb;
 }
+
+.column-header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.form fieldset.weekdays {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid #cbd2d9;
+  border-radius: 6px;
+}
+
+.form fieldset.weekdays legend {
+  padding: 0 4px;
+  font-weight: 500;
+}
+
+.form fieldset.weekdays label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 400;
+}

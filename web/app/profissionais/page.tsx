@@ -1,4 +1,5 @@
 import { Suspense } from 'react';
+import Link from 'next/link';
 import { connection } from 'next/server';
 import { apiGet } from '@/lib/api';
 import { clinicDateISO } from '@/lib/clinic-time';
@@ -22,7 +23,10 @@ async function Professionals() {
       <div className="columns">
         {professionals.map((pro) => (
           <section key={pro.id} className="column">
-            <h2>{pro.name}</h2>
+            <div className="column-header">
+              <h2>{pro.name}</h2>
+              <Link href={`/profissionais/${pro.id}/editar`}>Editar</Link>
+            </div>
             <p className="muted">
               {pro.specialty} · {pro.workStart}–{pro.workEnd} · {formatWorkDays(pro.workDays)}
             </p>
@@ -47,7 +51,12 @@ async function Professionals() {
 export default function ProfissionaisPage() {
   return (
     <>
-      <h1>Profissionais</h1>
+      <div className="toolbar">
+        <h1>Profissionais</h1>
+        <Link href="/profissionais/novo" className="button">
+          Novo profissional
+        </Link>
+      </div>
       <Suspense fallback={<p className="muted">Carregando…</p>}>
         <Professionals />
       </Suspense>

@@ -1,9 +1,8 @@
 import { Module } from '@nestjs/common';
-import { ProfessionalsController } from './professionals.controller.js';
 import { ProfessionalsService } from './professionals.service.js';
 
+/** The professionals' data and rules, used by the other modules. The HTTP routes are in ProfessionalsApiModule. */
 @Module({
-  controllers: [ProfessionalsController],
   providers: [ProfessionalsService],
   exports: [ProfessionalsService],
 })
