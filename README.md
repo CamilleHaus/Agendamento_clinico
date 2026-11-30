@@ -58,3 +58,7 @@ npm test          # unitários (Vitest + Testing Library), rodam em vários fuso
 
 - `API_URL`: URL da API usada no servidor (padrão `http://localhost:3001`)
 - `NEXT_PUBLIC_API_URL`: URL da API usada no navegador (padrão `http://localhost:3001`)
+
+## Licença
+
+MIT. Veja o arquivo [LICENSE](LICENSE).
