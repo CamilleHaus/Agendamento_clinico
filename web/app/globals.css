@@ -319,3 +319,14 @@ button.link.danger {
   flex-basis: 100%;
   padding: 6px 8px;
 }
+
+.report td:not(:first-child),
+.report th:not(:first-child) {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.report tr.total td {
+  font-weight: 600;
+  background: #f9fafb;
+}

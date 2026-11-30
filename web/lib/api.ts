@@ -15,6 +15,13 @@ export async function apiGetOrNull<T>(path: string): Promise<T | null> {
   return res.json();
 }
 
+/** Like `apiGet`, but a rejected request throws an `ApiError` with the API's messages, for pages that show them. */
+export async function apiGetOrApiError<T>(path: string): Promise<T> {
+  const res = await fetch(`${SERVER_URL}${path}`, { cache: 'no-store' });
+  if (!res.ok) throw new ApiError(res.status, await readErrorMessages(res));
+  return res.json();
+}
+
 /** Error response from the API. `messages` holds the message(s) the API sent, ready to show to the user. */
 export class ApiError extends Error {
   constructor(

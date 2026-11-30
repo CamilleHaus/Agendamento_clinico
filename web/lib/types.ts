@@ -44,3 +44,20 @@ export const STATUS_LABEL: Record<AppointmentStatus, string> = {
   cancelled: 'Cancelada',
   completed: 'Concluída',
 };
+
+export interface OccupancyRow {
+  availableMinutes: number;
+  bookedMinutes: number;
+  /** Percent with one decimal place, e.g. 14.4. */
+  occupancyRate: number;
+  scheduled: number;
+  completed: number;
+  cancelled: number;
+}
+
+export interface OccupancyReport {
+  from: string;
+  to: string;
+  professionals: (OccupancyRow & { professionalId: string; professionalName: string })[];
+  total: OccupancyRow;
+}

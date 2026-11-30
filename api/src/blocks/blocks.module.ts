@@ -10,5 +10,6 @@ import { ProfessionalsModule } from '../professionals/professionals.module.js';
   imports: [BlocksStoreModule, AppointmentsModule, PatientsModule, ProfessionalsModule],
   controllers: [BlocksController],
   providers: [BlocksService],
+  exports: [BlocksService],
 })
 export class BlocksModule {}

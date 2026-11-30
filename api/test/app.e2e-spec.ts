@@ -313,4 +313,37 @@ describe('API (e2e)', () => {
       ]);
     });
   });
+
+  describe('GET /reports/occupancy', () => {
+    const report = (query: string) => request(app.getHttpServer()).get(`/reports/occupancy${query}`);
+
+    it('200 with one row per professional and the total', async () => {
+      const res = await report('?from=2026-11-16&to=2026-11-20').expect(200);
+      expect(res.body.professionals[0]).toEqual({
+        professionalId: 'pro-1',
+        professionalName: 'Profissional Teste A',
+        availableMinutes: 2700,
+        bookedMinutes: 390,
+        occupancyRate: 14.4,
+        scheduled: 13,
+        completed: 0,
+        cancelled: 1,
+      });
+      expect(res.body.total).toEqual({
+        availableMinutes: 6300,
+        bookedMinutes: 910,
+        occupancyRate: 14.4,
+        scheduled: 30,
+        completed: 0,
+        cancelled: 2,
+      });
+    });
+
+    it('400 for a missing, inverted or too long period', async () => {
+      await report('').expect(400);
+      await report('?from=2026-11-20&to=2026-11-16').expect(400);
+      const tooLong = await report('?from=2026-11-01&to=2027-06-01').expect(400);
+      expect(tooLong.body.message).toBe('O período pode ter no máximo 92 dias (foram pedidos 213).');
+    });
+  });
 });

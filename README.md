@@ -76,6 +76,7 @@ npm test          # unitários (Vitest + Testing Library), rodam em vários fuso
 | GET | `/blocks?professionalId=&from=&to=` | bloqueios de agenda; `from`/`to` são dias de Brasília (`AAAA-MM-DD`, inclusivos; 400 se inválidos); com `professionalId`, inclui os da clínica inteira |
 | POST | `/blocks` | `{ professionalId?: string \| null, startsAt, endsAt, reason }`; `null` ou ausente = clínica inteira (ver abaixo) |
 | DELETE | `/blocks/:id` | 204; 404 se não existir |
+| GET | `/reports/occupancy?from=&to=` | relatório de ocupação; `from`/`to` são dias de Brasília (`AAAA-MM-DD`, inclusivos), obrigatórios, com `from <= to` e no máximo 92 dias; senão, 400 (ver abaixo) |
 
 ### Regras de agendamento
 
@@ -99,6 +100,17 @@ Um bloqueio (`ScheduleBlock`) tira um período da agenda de um profissional (fol
 - `endsAt` precisa ser depois de `startsAt`, `reason` não pode ser vazio e o profissional precisa existir; senão, 400.
 - Se houver consultas **agendadas** do profissional (ou de qualquer profissional, se o bloqueio for da clínica) no período, dá 409. O `message` lista as consultas afetadas (ID, paciente, profissional, data e hora em Brasília), e `appointments` traz os mesmos dados estruturados. Elas precisam ser remarcadas ou canceladas antes. Consultas canceladas e concluídas não impedem o bloqueio.
 
+### Relatório de ocupação
+
+`GET /reports/occupancy` devolve `{ from, to, professionals: [...], total }`, com uma linha por profissional (`professionalId`, `professionalName`) e a linha de total. Cada linha traz:
+
+- `availableMinutes`: soma de `workEnd − workStart` nos dias do período que estão no `workDays` do profissional, menos a parte desse expediente coberta por bloqueios do profissional ou da clínica (bloqueios sobrepostos contam uma vez só);
+- `bookedMinutes`: soma das durações das consultas **agendadas e concluídas** que começam no período (dia de Brasília);
+- `occupancyRate`: `bookedMinutes / availableMinutes` em percentual, com 1 casa decimal (`0` quando `availableMinutes` é 0). No total, é calculado sobre as somas, não pela média das linhas;
+- `scheduled`, `completed`, `cancelled`: contagem das consultas que começam no período, por status.
+
+O módulo `reports` só lê os services de profissionais, consultas e bloqueios.
+
 ### Regras de pacientes
 
 Valem no cadastro e na edição (na edição, só para os campos enviados):
@@ -116,6 +128,7 @@ Valem no cadastro e na edição (na edição, só para os campos enviados):
 | `/agendamentos/novo` | nova consulta |
 | `/agendamentos/[id]/remarcar` | remarcação: paciente, profissional e duração fixos, data e hora pré-preenchidas em Brasília; ao salvar, abre a agenda do dia novo |
 | `/profissionais` | profissionais com especialidade, horário, dias de atendimento e bloqueios futuros; bloqueios da clínica inteira; formulário para criar bloqueio (horário de Brasília) e botão Remover (com confirmação) |
+| `/relatorios?from=&to=` | relatório de ocupação; período padrão: a semana atual (segunda a domingo, em Brasília); tabela por profissional mais o total e botão **Exportar CSV** (gerado no navegador, mesmas colunas, separador `;`, decimal com vírgula, UTF-8 com BOM); período inválido mostra a mensagem da API |
 | `/pacientes?q=` | lista e busca; o nome leva à página do paciente; link "Novo paciente" |
 | `/pacientes/novo` | cadastro de paciente; ao salvar, volta para a lista |
 | `/pacientes/[id]` | dados do paciente, botão Editar e histórico de consultas (passadas, futuras e canceladas, com data e hora em Brasília); paciente inexistente mostra "Paciente não encontrado" |
