@@ -11,7 +11,16 @@ import { CreateAppointmentDto } from './dto/create-appointment.dto.js';
 import { RescheduleAppointmentDto } from './dto/reschedule-appointment.dto.js';
 import { PatientsService } from '../patients/patients.service.js';
 import { ProfessionalsService } from '../professionals/professionals.service.js';
-import { clinicDate, clinicMinutesOfDay, formatClinicTime, parseHHMM } from './clinic-time.js';
+import {
+  clinicDate,
+  clinicMinutesOfDay,
+  clinicWeekday,
+  formatClinicPeriod,
+  formatClinicTime,
+  parseHHMM,
+} from './clinic-time.js';
+import { ScheduleBlocksStore } from '../blocks/blocks.store.js';
+import { formatWorkDays, onWeekday } from '../professionals/work-days.js';
 
 const MINUTE_MS = 60_000;
 
@@ -39,6 +48,7 @@ export class AppointmentsService {
   constructor(
     private readonly patients: PatientsService,
     private readonly professionals: ProfessionalsService,
+    private readonly blocks: ScheduleBlocksStore,
   ) {}
 
   findAll(filter: { professionalId?: string; date?: string; patientId?: string }) {
@@ -112,6 +122,16 @@ export class AppointmentsService {
       );
     }
 
+    // Working days are weekdays of the Brasília calendar. The working-hours check below keeps
+    // the whole appointment on the start day, so the start day is the only one to check.
+    const weekday = clinicWeekday(start);
+    if (!professional.workDays.includes(weekday)) {
+      throw new BadRequestException(
+        `${professional.name} não atende ${onWeekday(weekday)}. ` +
+          `Dias de atendimento: ${formatWorkDays(professional.workDays)}.`,
+      );
+    }
+
     // Working hours are wall-clock Brasília time. Checking start + duration
     // against workEnd also rejects appointments that would cross midnight.
     const startMinutes = clinicMinutesOfDay(start);
@@ -122,6 +142,16 @@ export class AppointmentsService {
       throw new BadRequestException(
         `${professional.name} atende das ${professional.workStart} às ${professional.workEnd} ` +
           `(horário de Brasília). A consulta precisa começar e terminar dentro desse horário.`,
+      );
+    }
+
+    const block = this.blocks.overlapping(professional.id, start, end)[0];
+    if (block) {
+      const who = block.professionalId === null ? 'A clínica' : professional.name;
+      throw new ConflictException(
+        `${who} não atende nesse horário: ${block.reason}, ` +
+          `${formatClinicPeriod(new Date(block.startsAt), new Date(block.endsAt))}. ` +
+          `Escolha outro horário.`,
       );
     }
 
@@ -148,6 +178,17 @@ export class AppointmentsService {
     }
 
     return start;
+  }
+
+  /**
+   * Scheduled appointments overlapping [start, end): of one professional, or of everyone when
+   * `professionalId` is null. Used to refuse a schedule block over existing appointments.
+   */
+  scheduledOverlapping(professionalId: string | null, start: Date, end: Date): Appointment[] {
+    return this.items
+      .filter((a) => a.status === 'scheduled' && overlaps(a, start, end))
+      .filter((a) => professionalId === null || a.professionalId === professionalId)
+      .sort((a, b) => a.startsAt.localeCompare(b.startsAt));
   }
 
   cancel(id: string) {

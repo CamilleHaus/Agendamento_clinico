@@ -5,8 +5,8 @@ import type { Appointment, Professional } from '@/lib/types';
 import { describeInEachTimeZone } from '@/test/time-zones';
 
 const professionals: Professional[] = [
-  { id: 'pro-1', name: 'Profissional Teste A', specialty: 'Clínica geral', workStart: '08:00', workEnd: '17:00', slotMinutes: 30 },
-  { id: 'pro-3', name: 'Profissional Teste C', specialty: 'Dermatologia', workStart: '13:00', workEnd: '19:00', slotMinutes: 40 },
+  { id: 'pro-1', name: 'Profissional Teste A', specialty: 'Clínica geral', workStart: '08:00', workEnd: '17:00', slotMinutes: 30, workDays: [1, 2, 3, 4, 5, 6] },
+  { id: 'pro-3', name: 'Profissional Teste C', specialty: 'Dermatologia', workStart: '13:00', workEnd: '19:00', slotMinutes: 40, workDays: [1, 2, 3, 4, 5] },
 ];
 
 // Paciente Teste 05 with the seed anchored on 04/01/2027 (apt-4 and apt-23), given out of order,

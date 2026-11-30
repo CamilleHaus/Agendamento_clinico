@@ -41,13 +41,12 @@ async function readErrorMessages(res: Response): Promise<string[]> {
   return [`Não foi possível concluir a operação (erro ${res.status}).`];
 }
 
-async function apiSend<T>(method: 'POST' | 'PATCH', path: string, body: unknown): Promise<T> {
+async function apiSend<T>(method: 'POST' | 'PATCH' | 'DELETE', path: string, body?: unknown): Promise<T> {
   let res: Response;
   try {
     res = await fetch(`${CLIENT_URL}${path}`, {
       method,
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
+      ...(body === undefined ? {} : { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }),
     });
   } catch (err) {
     // fetch only rejects when there is no response at all (API offline, network down, CORS).
@@ -56,6 +55,7 @@ async function apiSend<T>(method: 'POST' | 'PATCH', path: string, body: unknown)
     });
   }
   if (!res.ok) throw new ApiError(res.status, await readErrorMessages(res));
+  if (res.status === 204) return undefined as T;
   return res.json();
 }
 
@@ -65,4 +65,8 @@ export function apiPost<T>(path: string, body: unknown): Promise<T> {
 
 export function apiPatch<T>(path: string, body: unknown): Promise<T> {
   return apiSend<T>('PATCH', path, body);
+}
+
+export function apiDelete(path: string): Promise<void> {
+  return apiSend<void>('DELETE', path);
 }

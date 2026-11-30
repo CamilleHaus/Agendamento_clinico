@@ -227,4 +227,90 @@ describe('API (e2e)', () => {
       ]);
     });
   });
+
+  describe('working days and schedule blocks', () => {
+    // Anchor 16/11/2026: holiday (whole clinic) on 07/12, pro-2 on vacation 14-18/12.
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ['Date'] });
+      vi.setSystemTime(new Date('2026-11-13T12:00:00.000Z'));
+    });
+
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    const server = () => request(app.getHttpServer());
+    const book = (professionalId: string, patientId: string, startsAt: string, durationMinutes: number) =>
+      server().post('/appointments').send({ professionalId, patientId, startsAt, durationMinutes });
+    const meeting = {
+      professionalId: 'pro-1',
+      startsAt: '2026-11-19T14:00:00.000Z',
+      endsAt: '2026-11-19T15:00:00.000Z',
+      reason: 'Reunião (exemplo)',
+    };
+
+    it('GET /professionals includes workDays', async () => {
+      const res = await server().get('/professionals').expect(200);
+      expect(res.body.map((p: { workDays: number[] }) => p.workDays)).toEqual([[1, 2, 3, 4, 5, 6], [1, 2, 3, 4, 5], [1, 2, 3, 4, 5]]);
+      expect((await server().get('/professionals/pro-1').expect(200)).body.workDays).toEqual([1, 2, 3, 4, 5, 6]);
+    });
+
+    it('POST /appointments respects working days and blocks', async () => {
+      const saturday = await book('pro-2', 'pat-1', '2026-11-21T13:00:00.000Z', 20).expect(400);
+      expect(saturday.body.message).toBe('Profissional Teste B não atende aos sábados. Dias de atendimento: segunda a sexta.');
+      await book('pro-1', 'pat-1', '2026-11-21T13:00:00.000Z', 30).expect(201);
+      const holiday = await book('pro-1', 'pat-2', '2026-12-07T13:00:00.000Z', 30).expect(409);
+      expect(holiday.body.message).toContain('Feriado (exemplo)');
+      const vacation = await book('pro-2', 'pat-3', '2026-12-14T13:00:00.000Z', 20).expect(409);
+      expect(vacation.body.message).toContain('Férias (exemplo)');
+      await book('pro-1', 'pat-3', '2026-12-14T13:00:00.000Z', 30).expect(201);
+    });
+
+    it('GET /blocks filters by professional (with the clinic blocks) and Brasília days; 400 for bad days', async () => {
+      const pro1 = await server().get('/blocks?professionalId=pro-1').expect(200);
+      expect(pro1.body.map((b: { id: string }) => b.id)).toEqual(['blk-1']);
+      const week = await server().get('/blocks?from=2026-12-14&to=2026-12-14').expect(200);
+      expect(week.body.map((b: { id: string }) => b.id)).toEqual(['blk-2']);
+      await server().get('/blocks?from=2026-12-14&to=2026-12-13').expect(400);
+      await server().get('/blocks?from=14/12/2026').expect(400);
+    });
+
+    it('POST /blocks: 409 listing the affected appointments, 201, then booking is blocked; DELETE frees it', async () => {
+      const conflict = await server()
+        .post('/blocks')
+        .send({ ...meeting, startsAt: '2026-11-19T12:00:00.000Z', endsAt: '2026-11-19T14:00:00.000Z' })
+        .expect(409);
+      expect(conflict.body.message).toEqual([
+        'Profissional Teste A tem 1 consulta agendada nesse período (horário de Brasília). Remarque ou cancele antes de bloquear a agenda:',
+        'apt-30: Paciente Teste 11 com Profissional Teste A, 19/11/2026 às 09:30',
+      ]);
+      expect(conflict.body.appointments.map((a: { id: string }) => a.id)).toEqual(['apt-30']);
+
+      const created = await server().post('/blocks').send(meeting).expect(201);
+      expect(created.body).toMatchObject(meeting);
+      await book('pro-1', 'pat-4', '2026-11-19T14:00:00.000Z', 30).expect(409);
+      await book('pro-1', 'pat-4', '2026-11-19T15:00:00.000Z', 30).expect(201); // touches the end of the block
+
+      await server().delete(`/blocks/${created.body.id}`).expect(204);
+      await book('pro-1', 'pat-5', '2026-11-19T14:00:00.000Z', 30).expect(201);
+      await server().delete(`/blocks/${created.body.id}`).expect(404);
+    });
+
+    it('PATCH /appointments/:id/reschedule respects blocks and working days', async () => {
+      await server().patch('/appointments/apt-30/reschedule').send({ startsAt: '2026-12-07T13:00:00.000Z' }).expect(409);
+      await server().patch('/appointments/apt-21/reschedule').send({ startsAt: '2026-11-21T13:00:00.000Z' }).expect(400);
+    });
+
+    it('POST /blocks validates the payload (400)', async () => {
+      await server().post('/blocks').send({ ...meeting, endsAt: '2026-11-19T13:00:00.000Z' }).expect(400);
+      await server().post('/blocks').send({ ...meeting, professionalId: 'pro-999' }).expect(400);
+      const res = await server().post('/blocks').send({ professionalId: null, startsAt: '2026-11-19T11:00:00', reason: '' }).expect(400);
+      expect(res.body.message).toEqual([
+        'O início do bloqueio (startsAt) deve incluir data, hora e fuso horário (ex.: 2026-11-16T11:00:00.000Z).',
+        'O fim do bloqueio (endsAt) deve incluir data, hora e fuso horário (ex.: 2026-11-16T11:00:00.000Z).',
+        'O fim do bloqueio (endsAt) não é uma data válida.',
+        'O motivo (reason) é obrigatório.',
+      ]);
+    });
+  });
 });

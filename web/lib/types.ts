@@ -5,6 +5,18 @@ export interface Professional {
   workStart: string;
   workEnd: string;
   slotMinutes: number;
+  /** ISO weekdays in Brasília time: 1 = Monday ... 7 = Sunday. */
+  workDays: number[];
+}
+
+export interface ScheduleBlock {
+  id: string;
+  /** `null` blocks the whole clinic. */
+  professionalId: string | null;
+  startsAt: string;
+  endsAt: string;
+  reason: string;
+  createdAt: string;
 }
 
 export interface Patient {

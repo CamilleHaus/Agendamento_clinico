@@ -15,7 +15,7 @@ const patients: Patient[] = [
   { id: 'pat-11', name: 'Paciente Teste 11', phone: '(00) 00000-0011', birthDate: '1995-01-01' },
 ];
 const professionals: Professional[] = [
-  { id: 'pro-1', name: 'Profissional Teste A', specialty: 'Clínica geral', workStart: '08:00', workEnd: '17:00', slotMinutes: 30 },
+  { id: 'pro-1', name: 'Profissional Teste A', specialty: 'Clínica geral', workStart: '08:00', workEnd: '17:00', slotMinutes: 30, workDays: [1, 2, 3, 4, 5, 6] },
 ];
 
 function replyWith(status: number, body: unknown) {

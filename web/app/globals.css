@@ -270,3 +270,52 @@ button.link:hover {
 button.link.danger {
   color: #b91c1c;
 }
+
+.form .row.four {
+  grid-template-columns: repeat(4, 1fr);
+}
+
+.column h3 {
+  margin: 16px 0 0;
+  font-size: 0.95rem;
+}
+
+.notices {
+  margin-top: 12px;
+}
+
+.notice {
+  margin: 6px 0 0;
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: #f0f2f5;
+  color: #52606d;
+  font-size: 0.9rem;
+}
+
+.notice.blocked {
+  background: #fff4e5;
+  color: #8a4b08;
+}
+
+.blocks {
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.blocks li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 0;
+  border-top: 1px solid #f0f2f5;
+  font-size: 0.9rem;
+}
+
+.blocks .error {
+  flex-basis: 100%;
+  padding: 6px 8px;
+}

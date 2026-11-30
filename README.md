@@ -25,6 +25,7 @@ As datas das consultas do seed são relativas a uma segunda-feira "âncora", par
 
 - **Consultas agendadas:** de segunda a sexta da semana da âncora.
 - **Consultas realizadas e canceladas antigas:** terça e quarta, duas semanas antes da âncora.
+- **Bloqueios de agenda:** feriado da clínica inteira na segunda âncora + 21 dias (`blk-1`) e férias do `pro-2` de âncora + 28 a âncora + 32, segunda a sexta (`blk-2`). Com `SEED_ANCHOR_DATE=2027-01-04`: feriado em 25/01/2027 e férias de 01/02 a 05/02/2027.
 - **Âncora padrão:** a próxima segunda-feira depois de hoje (horário de Brasília). Ex.: em 30/11/2026, a âncora é 07/12/2026 e a agenda tem consultas de 07/12 a 11/12.
 
 Para fixar as datas, defina `SEED_ANCHOR_DATE` (AAAA-MM-DD) ao iniciar a API. Os testes usam `2026-11-16`, já configurado em `api/vitest.config.ts` e `api/vitest.config.e2e.ts`. Para reproduzir os mesmos dados dos testes com a API rodando:
@@ -61,7 +62,7 @@ npm test          # unitários (Vitest + Testing Library), rodam em vários fuso
 
 | Método | Rota | Comportamento |
 |---|---|---|
-| GET | `/professionals` | lista todos |
+| GET | `/professionals` | lista todos, com `workDays` (dias da semana ISO: 1 = segunda … 7 = domingo) |
 | GET | `/professionals/:id` | 404 se não existir |
 | GET | `/patients?q=` | lista; `q` filtra por nome (case-insensitive) |
 | GET | `/patients/:id` | 404 se não existir |
@@ -72,6 +73,9 @@ npm test          # unitários (Vitest + Testing Library), rodam em vários fuso
 | POST | `/appointments` | cria com status `scheduled` |
 | PATCH | `/appointments/:id/reschedule` | `{ "startsAt": "<ISO com fuso>" }`; muda só data e hora, mantendo o ID (ver abaixo) |
 | PATCH | `/appointments/:id/cancel` | muda status para `cancelled` |
+| GET | `/blocks?professionalId=&from=&to=` | bloqueios de agenda; `from`/`to` são dias de Brasília (`AAAA-MM-DD`, inclusivos; 400 se inválidos); com `professionalId`, inclui os da clínica inteira |
+| POST | `/blocks` | `{ professionalId?: string \| null, startsAt, endsAt, reason }`; `null` ou ausente = clínica inteira (ver abaixo) |
+| DELETE | `/blocks/:id` | 204; 404 se não existir |
 
 ### Regras de agendamento
 
@@ -79,10 +83,21 @@ Valem no cadastro (`POST /appointments`) e na remarcação (`PATCH /appointments
 
 - paciente e profissional existem (400);
 - não no passado (400);
+- cai num dia da semana (em Brasília) em que o profissional atende, `workDays` (400, dizendo os dias de atendimento);
 - começa e termina dentro do expediente do profissional, em horário de Brasília (400);
+- não se sobrepõe a um bloqueio do profissional nem da clínica inteira (409, com o motivo e o período do bloqueio);
 - sem sobreposição com outra consulta do profissional nem do paciente (409). Intervalos semiabertos: consultas encostadas não se sobrepõem; canceladas não bloqueiam; na remarcação, a própria consulta não conta como conflito.
 
 Na remarcação, profissional, paciente, duração e observações ficam iguais. Só consultas `scheduled` podem ser remarcadas: cancelada ou concluída dá 409, e consulta inexistente dá 404.
+
+### Bloqueios de agenda
+
+Um bloqueio (`ScheduleBlock`) tira um período da agenda de um profissional (folga, reunião, férias) ou da clínica inteira (`professionalId: null`, por exemplo feriados). Os horários ficam em UTC, e o período é semiaberto `[startsAt, endsAt)`: uma consulta encostada no fim do bloqueio é permitida.
+
+`POST /blocks`:
+
+- `endsAt` precisa ser depois de `startsAt`, `reason` não pode ser vazio e o profissional precisa existir; senão, 400.
+- Se houver consultas **agendadas** do profissional (ou de qualquer profissional, se o bloqueio for da clínica) no período, dá 409. O `message` lista as consultas afetadas (ID, paciente, profissional, data e hora em Brasília), e `appointments` traz os mesmos dados estruturados. Elas precisam ser remarcadas ou canceladas antes. Consultas canceladas e concluídas não impedem o bloqueio.
 
 ### Regras de pacientes
 
@@ -97,9 +112,10 @@ Valem no cadastro e na edição (na edição, só para os campos enviados):
 
 | Rota | O que faz |
 |---|---|
-| `/agenda?date=` | consultas do dia, por profissional; as agendadas têm **Remarcar** e **Cancelar** (com confirmação) |
+| `/agenda?date=` | consultas do dia, por profissional; as agendadas têm **Remarcar** e **Cancelar** (com confirmação). A coluna mostra "Não atende neste dia" fora dos dias de atendimento e o período e o motivo dos bloqueios do dia |
 | `/agendamentos/novo` | nova consulta |
 | `/agendamentos/[id]/remarcar` | remarcação: paciente, profissional e duração fixos, data e hora pré-preenchidas em Brasília; ao salvar, abre a agenda do dia novo |
+| `/profissionais` | profissionais com especialidade, horário, dias de atendimento e bloqueios futuros; bloqueios da clínica inteira; formulário para criar bloqueio (horário de Brasília) e botão Remover (com confirmação) |
 | `/pacientes?q=` | lista e busca; o nome leva à página do paciente; link "Novo paciente" |
 | `/pacientes/novo` | cadastro de paciente; ao salvar, volta para a lista |
 | `/pacientes/[id]` | dados do paciente, botão Editar e histórico de consultas (passadas, futuras e canceladas, com data e hora em Brasília); paciente inexistente mostra "Paciente não encontrado" |
