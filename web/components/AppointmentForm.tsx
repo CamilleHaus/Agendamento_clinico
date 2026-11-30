@@ -2,22 +2,28 @@
 
 import { useState, type FormEvent } from 'react';
 import { useRouter } from 'next/navigation';
-import { ApiError, apiPost } from '@/lib/api';
-import { clinicDateTimeToUTC } from '@/lib/clinic-time';
+import { ApiError, apiPatch, apiPost } from '@/lib/api';
+import { clinicDateISO, clinicDateTimeToUTC, formatClinicTime } from '@/lib/clinic-time';
 import type { Appointment, Patient, Professional } from '@/lib/types';
 
 interface Props {
   patients: Patient[];
   professionals: Professional[];
+  /**
+   * When given, the form reschedules this appointment: patient, professional and duration are
+   * fixed, and only the date and time (pre-filled in Brasília time) can change.
+   */
+  appointment?: Appointment;
 }
 
-export default function AppointmentForm({ patients, professionals }: Props) {
+export default function AppointmentForm({ patients, professionals, appointment }: Props) {
   const router = useRouter();
-  const [patientId, setPatientId] = useState('');
-  const [professionalId, setProfessionalId] = useState('');
-  const [date, setDate] = useState('');
-  const [time, setTime] = useState('');
-  const [durationMinutes, setDurationMinutes] = useState(30);
+  const rescheduling = appointment !== undefined;
+  const [patientId, setPatientId] = useState(appointment?.patientId ?? '');
+  const [professionalId, setProfessionalId] = useState(appointment?.professionalId ?? '');
+  const [date, setDate] = useState(appointment ? clinicDateISO(new Date(appointment.startsAt)) : '');
+  const [time, setTime] = useState(appointment ? formatClinicTime(appointment.startsAt) : '');
+  const [durationMinutes, setDurationMinutes] = useState(appointment?.durationMinutes ?? 30);
   const [notes, setNotes] = useState('');
   const [errors, setErrors] = useState<string[]>([]);
   const [saving, setSaving] = useState(false);
@@ -33,15 +39,20 @@ export default function AppointmentForm({ patients, professionals }: Props) {
     setErrors([]);
     setSaving(true);
     try {
-      await apiPost<Appointment>('/appointments', {
-        patientId,
-        professionalId,
-        // `date` and `time` are the wall-clock values typed by the user, always in
-        // Brasília time regardless of the browser's own timezone.
-        startsAt: clinicDateTimeToUTC(date, time).toISOString(),
-        durationMinutes,
-        ...(notes.trim() ? { notes: notes.trim() } : {}),
-      });
+      // `date` and `time` are the wall-clock values typed by the user, always in
+      // Brasília time regardless of the browser's own timezone.
+      const startsAt = clinicDateTimeToUTC(date, time).toISOString();
+      if (rescheduling) {
+        await apiPatch<Appointment>(`/appointments/${appointment.id}/reschedule`, { startsAt });
+      } else {
+        await apiPost<Appointment>('/appointments', {
+          patientId,
+          professionalId,
+          startsAt,
+          durationMinutes,
+          ...(notes.trim() ? { notes: notes.trim() } : {}),
+        });
+      }
       router.push(`/agenda?date=${date}`);
     } catch (err) {
       if (err instanceof ApiError) setErrors(err.messages);
@@ -54,7 +65,7 @@ export default function AppointmentForm({ patients, professionals }: Props) {
     <form className="form" onSubmit={onSubmit}>
       <label>
         Paciente
-        <select required value={patientId} onChange={(e) => setPatientId(e.target.value)}>
+        <select required disabled={rescheduling} value={patientId} onChange={(e) => setPatientId(e.target.value)}>
           <option value="">Selecione…</option>
           {patients.map((p) => (
             <option key={p.id} value={p.id}>
@@ -66,7 +77,7 @@ export default function AppointmentForm({ patients, professionals }: Props) {
 
       <label>
         Profissional
-        <select required value={professionalId} onChange={(e) => onProfessionalChange(e.target.value)}>
+        <select required disabled={rescheduling} value={professionalId} onChange={(e) => onProfessionalChange(e.target.value)}>
           <option value="">Selecione…</option>
           {professionals.map((p) => (
             <option key={p.id} value={p.id}>
@@ -92,16 +103,19 @@ export default function AppointmentForm({ patients, professionals }: Props) {
             min={5}
             step={5}
             required
+            disabled={rescheduling}
             value={durationMinutes}
             onChange={(e) => setDurationMinutes(Number(e.target.value))}
           />
         </label>
       </div>
 
-      <label>
-        Observações
-        <textarea rows={3} value={notes} onChange={(e) => setNotes(e.target.value)} />
-      </label>
+      {!rescheduling && (
+        <label>
+          Observações
+          <textarea rows={3} value={notes} onChange={(e) => setNotes(e.target.value)} />
+        </label>
+      )}
 
       {errors.length === 1 && (
         <p className="error" role="alert">
@@ -117,7 +131,7 @@ export default function AppointmentForm({ patients, professionals }: Props) {
       )}
 
       <button type="submit" disabled={saving}>
-        {saving ? 'Salvando…' : 'Agendar'}
+        {saving ? 'Salvando…' : rescheduling ? 'Remarcar' : 'Agendar'}
       </button>
     </form>
   );

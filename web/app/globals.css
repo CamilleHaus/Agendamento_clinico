@@ -236,3 +236,37 @@ ul.error {
 .details dd {
   margin: 0;
 }
+
+.appointments li {
+  flex-wrap: wrap;
+}
+
+.appointments .actions {
+  display: flex;
+  flex-basis: 100%;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 12px;
+  font-size: 0.85rem;
+}
+
+.appointments .actions .error {
+  flex-basis: 100%;
+  padding: 6px 8px;
+  text-decoration: none;
+}
+
+button.link {
+  padding: 0;
+  background: none;
+  color: #2563eb;
+  font-size: inherit;
+}
+
+button.link:hover {
+  text-decoration: underline;
+}
+
+button.link.danger {
+  color: #b91c1c;
+}

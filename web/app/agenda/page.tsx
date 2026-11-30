@@ -4,6 +4,7 @@ import { connection } from 'next/server';
 import { apiGet } from '@/lib/api';
 import { STATUS_LABEL, type Appointment, type Patient, type Professional } from '@/lib/types';
 import { clinicDateISO, formatClinicTime } from '@/lib/clinic-time';
+import AppointmentActions from '@/components/AppointmentActions';
 
 function shiftDate(date: string, days: number) {
   const d = new Date(`${date}T12:00:00Z`);
@@ -53,6 +54,10 @@ async function Agenda({ searchParams }: { searchParams: PageProps<'/agenda'>['se
                       <span className="time">{formatClinicTime(a.startsAt)}</span>
                       <span>{patientName.get(a.patientId) ?? a.patientId}</span>
                       <span className="badge">{STATUS_LABEL[a.status]}</span>
+                      <AppointmentActions
+                        appointment={a}
+                        description={`${patientName.get(a.patientId) ?? a.patientId} às ${formatClinicTime(a.startsAt)}`}
+                      />
                     </li>
                   ))}
                 </ul>

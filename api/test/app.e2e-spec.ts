@@ -184,4 +184,47 @@ describe('API (e2e)', () => {
       expect(res.body.map((a: { id: string }) => a.id)).toEqual(['apt-4', 'apt-23']);
     });
   });
+
+  describe('PATCH /appointments/:id/reschedule', () => {
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ['Date'] });
+      vi.setSystemTime(new Date('2026-11-13T12:00:00.000Z'));
+    });
+
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    const reschedule = (id: string, startsAt: unknown) =>
+      request(app.getHttpServer()).patch(`/appointments/${id}/reschedule`).send({ startsAt });
+
+    it('200 keeps the ID and moves the appointment to the new day', async () => {
+      const res = await reschedule('apt-30', '2026-11-23T13:00:00.000Z').expect(200);
+      expect(res.body).toMatchObject({ id: 'apt-30', patientId: 'pat-11', professionalId: 'pro-1', durationMinutes: 30 });
+      const found = await request(app.getHttpServer()).get('/appointments/apt-30').expect(200);
+      expect(found.body.startsAt).toBe('2026-11-23T13:00:00.000Z');
+      const day = await request(app.getHttpServer()).get('/appointments?date=2026-11-23').expect(200);
+      expect(day.body.map((a: { id: string }) => a.id)).toContain('apt-30');
+      const oldDay = await request(app.getHttpServer()).get('/appointments?date=2026-11-19').expect(200);
+      expect(oldDay.body.map((a: { id: string }) => a.id)).not.toContain('apt-30');
+    });
+
+    it('applies the booking rules without conflicting with itself', async () => {
+      await reschedule('apt-30', '2026-11-19T12:45:00.000Z').expect(200); // overlaps only itself
+      await reschedule('apt-30', '2026-11-19T17:30:00.000Z').expect(409); // apt-31
+      await reschedule('apt-30', '2026-11-19T10:30:00.000Z').expect(400); // 07:30 BRT
+      await reschedule('apt-30', '2026-11-10T13:00:00.000Z').expect(400); // past
+      await reschedule('apt-21', '2026-11-20T17:20:00.000Z').expect(409); // pat-20 has apt-39
+    });
+
+    it('409 for cancelled or completed, 404 for unknown, 400 for an invalid startsAt', async () => {
+      await reschedule('apt-13', '2026-11-23T13:00:00.000Z').expect(409);
+      await reschedule('apt-3', '2026-11-23T13:00:00.000Z').expect(409);
+      await reschedule('apt-999', '2026-11-23T13:00:00.000Z').expect(404);
+      const res = await reschedule('apt-30', '2026-11-23T10:00:00').expect(400);
+      expect(res.body.message).toEqual([
+        'A data e hora da consulta (startsAt) deve incluir data, hora e fuso horário (ex.: 2026-11-16T11:00:00.000Z).',
+      ]);
+    });
+  });
 });

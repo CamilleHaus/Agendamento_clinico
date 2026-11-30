@@ -3,6 +3,7 @@ import { plainToInstance } from 'class-transformer';
 import { validateSync } from 'class-validator';
 import { AppointmentsService } from './appointments.service.js';
 import { CreateAppointmentDto } from './dto/create-appointment.dto.js';
+import { RescheduleAppointmentDto } from './dto/reschedule-appointment.dto.js';
 import { clinicDate } from './clinic-time.js';
 import { appointments as seed } from '../data/seed.js';
 import { PatientsService } from '../patients/patients.service.js';
@@ -359,6 +360,83 @@ describe('AppointmentsService', () => {
     });
   });
 
+  describe('reschedule', () => {
+    // Seed with the anchor on 16/11/2026 (times in UTC; Brasília = UTC-3):
+    //   apt-30 pat-11 pro-1 19/11 12:30-13:00Z scheduled   apt-31 pat-12 pro-1 19/11 17:30-18:00Z
+    //   apt-21 pat-20 pro-2 17/11 16:40-17:00Z scheduled   apt-39 pat-20 pro-3 20/11 17:20-18:00Z
+    //   apt-13 cancelled, apt-3 completed
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ['Date'] });
+      vi.setSystemTime(NOW);
+    });
+
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    const reschedule = (id: string, startsAt: string) => service.reschedule(id, { startsAt });
+
+    it('moves the appointment, keeping its ID, patient, professional, duration and notes', () => {
+      const before = { ...service.findOne('apt-12') };
+      const moved = reschedule('apt-12', '2026-11-23T10:00:00-03:00');
+
+      expect(moved).toEqual({ ...before, startsAt: '2026-11-23T13:00:00.000Z' });
+      expect(service.findOne('apt-12')).toBe(moved);
+      expect(service.findAll({ date: '2026-11-16' }).map((a) => a.id)).not.toContain('apt-12');
+      expect(service.findAll({ date: '2026-11-23' }).map((a) => a.id)).toContain('apt-12');
+    });
+
+    it('does not conflict with itself when the new time overlaps the old one', () => {
+      expect(reschedule('apt-30', '2026-11-19T12:45:00.000Z').startsAt).toBe('2026-11-19T12:45:00.000Z');
+    });
+
+    it('409 when another appointment of the professional is at the new time, and keeps the old time', () => {
+      const error = expectHttpError(() => reschedule('apt-30', '2026-11-19T17:30:00.000Z'), ConflictException, 409);
+      expect(error.message).toBe(
+        'Profissional Teste A já tem uma consulta das 14:30 às 15:00 (horário de Brasília) nesse dia. Escolha outro horário.',
+      );
+      expect(service.findOne('apt-30').startsAt).toBe('2026-11-19T12:30:00.000Z');
+    });
+
+    it('409 when the patient has another appointment at the new time', () => {
+      const error = expectHttpError(() => reschedule('apt-21', '2026-11-20T17:20:00.000Z'), ConflictException, 409);
+      expect(error.message).toBe(
+        'Paciente Teste 20 já tem uma consulta com Profissional Teste C das 14:20 às 15:00 ' +
+          '(horário de Brasília) nesse dia. Escolha outro horário.',
+      );
+    });
+
+    it('400 outside working hours and in the past', () => {
+      const hours = expectHttpError(() => reschedule('apt-30', '2026-11-19T10:30:00.000Z'), BadRequestException, 400);
+      expect(hours.message).toContain('Profissional Teste A atende das 08:00 às 17:00');
+      const past = expectHttpError(() => reschedule('apt-30', '2026-11-10T13:00:00.000Z'), BadRequestException, 400);
+      expect(past.message).toBe('Não é possível agendar uma consulta em data ou horário que já passou.');
+    });
+
+    it('409 for cancelled and completed appointments', () => {
+      const cancelled = expectHttpError(() => reschedule('apt-13', '2026-11-23T13:00:00.000Z'), ConflictException, 409);
+      expect(cancelled.message).toBe(
+        'Esta consulta está cancelada e não pode ser remarcada. Só consultas agendadas podem ser remarcadas.',
+      );
+      const completed = expectHttpError(() => reschedule('apt-3', '2026-11-23T13:00:00.000Z'), ConflictException, 409);
+      expect(completed.message).toBe(
+        'Esta consulta está concluída e não pode ser remarcada. Só consultas agendadas podem ser remarcadas.',
+      );
+    });
+
+    it('404 for an unknown appointment', () => {
+      expect(() => reschedule('apt-999', '2026-11-23T13:00:00.000Z')).toThrow(NotFoundException);
+    });
+
+    it('frees the old slot and takes the new one', () => {
+      reschedule('apt-1', '2026-11-23T11:00:00.000Z');
+      // The old 08:00 slot on 16/11 is free again...
+      expect(service.create({ ...base, startsAt: '2026-11-16T11:00:00.000Z' }).status).toBe('scheduled');
+      // ...and the new one is taken.
+      expectHttpError(() => service.create({ ...base, patientId: 'pat-6' }), ConflictException, 409);
+    });
+  });
+
   describe('CreateAppointmentDto startsAt validation', () => {
     const startsAtErrors = (startsAt: string) => {
       const dto = plainToInstance(CreateAppointmentDto, { ...base, startsAt });
@@ -386,6 +464,19 @@ describe('AppointmentsService', () => {
       expect(startsAtErrors('2027-02-30T12:00:00Z')).toEqual([
         'A data e hora da consulta (startsAt) não é uma data válida.',
       ]);
+    });
+  });
+
+  describe('RescheduleAppointmentDto uses the same startsAt validation', () => {
+    const errorsFor = (startsAt: unknown) =>
+      validateSync(plainToInstance(RescheduleAppointmentDto, { startsAt })).flatMap((e) => Object.values(e.constraints ?? {}));
+
+    it('accepts an instant with timezone and rejects one without, or an impossible date', () => {
+      expect(errorsFor('2026-11-23T13:00:00.000Z')).toEqual([]);
+      expect(errorsFor('2026-11-23T10:00:00')).toEqual([
+        'A data e hora da consulta (startsAt) deve incluir data, hora e fuso horário (ex.: 2026-11-16T11:00:00.000Z).',
+      ]);
+      expect(errorsFor('2027-02-30T12:00:00Z')).toEqual(['A data e hora da consulta (startsAt) não é uma data válida.']);
     });
   });
 });

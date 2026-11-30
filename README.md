@@ -70,7 +70,19 @@ npm test          # unitários (Vitest + Testing Library), rodam em vários fuso
 | GET | `/appointments?professionalId=&patientId=&date=YYYY-MM-DD` | lista e filtra (`date` = dia no horário de Brasília) |
 | GET | `/appointments/:id` | 404 se não existir |
 | POST | `/appointments` | cria com status `scheduled` |
+| PATCH | `/appointments/:id/reschedule` | `{ "startsAt": "<ISO com fuso>" }`; muda só data e hora, mantendo o ID (ver abaixo) |
 | PATCH | `/appointments/:id/cancel` | muda status para `cancelled` |
+
+### Regras de agendamento
+
+Valem no cadastro (`POST /appointments`) e na remarcação (`PATCH /appointments/:id/reschedule`), pelo mesmo método do service:
+
+- paciente e profissional existem (400);
+- não no passado (400);
+- começa e termina dentro do expediente do profissional, em horário de Brasília (400);
+- sem sobreposição com outra consulta do profissional nem do paciente (409). Intervalos semiabertos: consultas encostadas não se sobrepõem; canceladas não bloqueiam; na remarcação, a própria consulta não conta como conflito.
+
+Na remarcação, profissional, paciente, duração e observações ficam iguais. Só consultas `scheduled` podem ser remarcadas: cancelada ou concluída dá 409, e consulta inexistente dá 404.
 
 ### Regras de pacientes
 
@@ -85,8 +97,9 @@ Valem no cadastro e na edição (na edição, só para os campos enviados):
 
 | Rota | O que faz |
 |---|---|
-| `/agenda?date=` | consultas do dia, por profissional |
+| `/agenda?date=` | consultas do dia, por profissional; as agendadas têm **Remarcar** e **Cancelar** (com confirmação) |
 | `/agendamentos/novo` | nova consulta |
+| `/agendamentos/[id]/remarcar` | remarcação: paciente, profissional e duração fixos, data e hora pré-preenchidas em Brasília; ao salvar, abre a agenda do dia novo |
 | `/pacientes?q=` | lista e busca; o nome leva à página do paciente; link "Novo paciente" |
 | `/pacientes/novo` | cadastro de paciente; ao salvar, volta para a lista |
 | `/pacientes/[id]` | dados do paciente, botão Editar e histórico de consultas (passadas, futuras e canceladas, com data e hora em Brasília); paciente inexistente mostra "Paciente não encontrado" |
