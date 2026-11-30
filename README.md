@@ -15,9 +15,26 @@ cd api && npm install && npm run start:dev
 cd web && npm install && npm run dev
 ```
 
-Abra http://localhost:3000. A agenda abre no dia de hoje; o seed tem consultas entre 10/11/2026 e 20/11/2026 (ex.: http://localhost:3000/agenda?date=2026-11-16).
+Abra http://localhost:3000. A agenda abre no dia de hoje.
 
 Os dados voltam ao seed sempre que a API reinicia.
+
+### Datas do seed
+
+As datas das consultas do seed são relativas a uma segunda-feira "âncora", para os dados nunca ficarem no passado:
+
+- **Consultas agendadas:** de segunda a sexta da semana da âncora.
+- **Consultas realizadas e canceladas antigas:** terça e quarta, duas semanas antes da âncora.
+- **Âncora padrão:** a próxima segunda-feira depois de hoje (horário de Brasília). Ex.: em 30/11/2026, a âncora é 07/12/2026 e a agenda tem consultas de 07/12 a 11/12.
+
+Para fixar as datas, defina `SEED_ANCHOR_DATE` (AAAA-MM-DD) ao iniciar a API. Os testes usam `2026-11-16`, já configurado em `api/vitest.config.ts` e `api/vitest.config.e2e.ts`. Para reproduzir os mesmos dados dos testes com a API rodando:
+
+```bash
+cd api
+SEED_ANCHOR_DATE=2026-11-16 npm run start:dev
+```
+
+Com essa âncora, as consultas agendadas ficam entre 16/11/2026 e 20/11/2026, que já são datas passadas; as regras de criação (como "não agendar no passado") continuam valendo normalmente.
 
 ## Fuso horário
 
