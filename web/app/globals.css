@@ -359,3 +359,41 @@ button.link.danger {
   gap: 6px;
   font-weight: 400;
 }
+
+.slots {
+  display: grid;
+  gap: 8px;
+}
+
+.slots h2 {
+  margin: 0;
+  font-size: 1rem;
+}
+
+.slots p {
+  margin: 0;
+}
+
+.slot-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.slot-list button {
+  padding: 4px 10px;
+  border: 1px solid #93c5fd;
+  background: #fff;
+  color: #1e40af;
+  font-variant-numeric: tabular-nums;
+}
+
+.slot-list button:hover {
+  background: #e0ecff;
+}
+
+.slot-list button[aria-pressed='true'] {
+  border-color: #2563eb;
+  background: #2563eb;
+  color: #fff;
+}

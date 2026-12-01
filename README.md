@@ -66,6 +66,7 @@ npm test          # unitários (Vitest + Testing Library), rodam em vários fuso
 | GET | `/professionals/:id` | 404 se não existir |
 | POST | `/professionals` | `{ name, specialty, workStart, workEnd, slotMinutes, workDays }`; aplica as [regras de profissionais](#regras-de-profissionais) |
 | PATCH | `/professionals/:id` | edição parcial dos mesmos campos, validando o resultado final; 404 se não existir |
+| GET | `/professionals/:id/availability?date=&durationMinutes=&patientId=&excludeAppointmentId=` | [horários disponíveis](#horários-disponíveis) do profissional num dia de Brasília; 404 se o profissional ou a consulta de `excludeAppointmentId` não existir; 400 se `date`, `durationMinutes` ou `patientId` for inválido |
 | GET | `/patients?q=` | lista; `q` filtra por nome (case-insensitive) |
 | GET | `/patients/:id` | 404 se não existir |
 | POST | `/patients` | cadastra; aplica as [regras de pacientes](#regras-de-pacientes) |
@@ -92,6 +93,62 @@ Valem no cadastro (`POST /appointments`) e na remarcação (`PATCH /appointments
 - sem sobreposição com outra consulta do profissional nem do paciente (409). Intervalos semiabertos: consultas encostadas não se sobrepõem; canceladas não bloqueiam; na remarcação, a própria consulta não conta como conflito.
 
 Na remarcação, profissional, paciente, duração e observações ficam iguais. Só consultas `scheduled` podem ser remarcadas: cancelada ou concluída dá 409, e consulta inexistente dá 404.
+
+### Horários disponíveis
+
+`GET /professionals/:id/availability?date=AAAA-MM-DD` devolve os horários livres do profissional num dia (calendário de Brasília), para escolher um em vez de digitar a hora e só descobrir o conflito ao salvar.
+
+Parâmetros:
+
+- `date` (obrigatório): o dia, `AAAA-MM-DD`.
+- `durationMinutes` (opcional): duração de cada horário; padrão, o `slotMinutes` do profissional. Mesma regra do `slotMinutes`: inteiro de 5 a 240, múltiplo de 5.
+- `patientId` (opcional): tira também os horários em que esse paciente já tem consulta, com qualquer profissional.
+- `excludeAppointmentId` (opcional): essa consulta é ignorada em todos os conflitos, do profissional e do paciente. Serve para a remarcação: o horário atual dela aparece como livre.
+
+Resposta (200):
+
+```json
+{
+  "professionalId": "pro-1",
+  "date": "2027-01-07",
+  "slotMinutes": 30,
+  "durationMinutes": 30,
+  "slots": [{ "startsAt": "2027-01-07T11:00:00.000Z", "time": "08:00" }],
+  "reason": null
+}
+```
+
+`startsAt` está em UTC, pronto para `POST /appointments` ou para a remarcação; `time` é o horário de Brasília (`HH:MM`). Sem horários, `slots` vem vazio e `reason` traz `{ code, message }`, com a mensagem em português pronta para mostrar.
+
+**Grade:** fixa, começa no `workStart` e anda de `slotMinutes` em `slotMinutes`. Cada horário dura `durationMinutes` e precisa terminar até o `workEnd`. As verificações de dia de atendimento e de expediente são as mesmas do agendamento.
+
+**Ficam de fora** os horários (intervalos semiabertos, como nas regras de agendamento: encostar não conta):
+
+- que já começaram, comparando com agora;
+- que se sobrepõem a um bloqueio do profissional ou da clínica inteira;
+- que se sobrepõem a uma consulta não cancelada do profissional;
+- com `patientId`, que se sobrepõem a uma consulta não cancelada do paciente com qualquer profissional.
+
+Todo horário devolvido é aceito por `POST /appointments` (ou pela remarcação, com `excludeAppointmentId`) com a mesma duração e o mesmo paciente.
+
+**Motivos da lista vazia**, na ordem em que são verificados (vale o primeiro que se aplica):
+
+1. `past_date`: o dia já passou (calendário de Brasília).
+2. `not_working_day`: o profissional não atende nesse dia da semana; a mensagem cita os dias de atendimento.
+3. `shift_too_short`: o expediente é menor que `durationMinutes`.
+4. `day_over`: é hoje e todos os horários já começaram.
+5. `blocked`: todos os horários restantes estão bloqueados; a mensagem traz o motivo e o período do bloqueio (ex.: "A clínica não atende nesse dia: Feriado (exemplo), em 25/01/2027 (dia inteiro).").
+6. `fully_booked`: todos os horários restantes estão ocupados por consultas do profissional, ou por consultas e bloqueios.
+7. `patient_unavailable`: o profissional tem horários livres, mas o paciente de `patientId` tem consulta em todos eles.
+
+**Validação**, nesta ordem e antes de qualquer motivo (um parâmetro inválido dá erro mesmo num dia passado ou bloqueado):
+
+1. profissional inexistente: 404 "Profissional não encontrado.";
+2. `date` ausente ou vazio: 400 "Informe o dia com date (AAAA-MM-DD).";
+3. `date` que não é uma data real `AAAA-MM-DD` (ex.: `2027-02-30`, ou repetido): 400;
+4. `durationMinutes` inválido (ex.: 7, 0, 245, 30.5, vazio ou repetido): 400;
+5. `patientId` inexistente, vazio ou repetido: 400 "Paciente não encontrado.";
+6. `excludeAppointmentId` inexistente, vazio ou repetido: 404 "Consulta não encontrada.".
 
 ### Bloqueios de agenda
 
@@ -141,8 +198,8 @@ Valem no cadastro e na edição (na edição, só para os campos enviados):
 | Rota | O que faz |
 |---|---|
 | `/agenda?date=` | consultas do dia, por profissional; as agendadas têm **Remarcar** e **Cancelar** (com confirmação). A coluna mostra "Não atende neste dia" fora dos dias de atendimento e o período e o motivo dos bloqueios do dia |
-| `/agendamentos/novo` | nova consulta |
-| `/agendamentos/[id]/remarcar` | remarcação: paciente, profissional e duração fixos, data e hora pré-preenchidas em Brasília; ao salvar, abre a agenda do dia novo |
+| `/agendamentos/novo` | nova consulta. Escolhidos profissional e data, mostra os **Horários disponíveis (horário de Brasília)**, consultando a disponibilidade com `date`, a `durationMinutes` do formulário e o `patientId` só se o paciente já foi escolhido; recarrega a cada mudança. Um clique num horário preenche a hora (o horário escolhido fica destacado); o campo Hora continua editável à mão. Sem horários, mostra o motivo; erro da API ou sem conexão, a mensagem |
+| `/agendamentos/[id]/remarcar` | remarcação: paciente, profissional e duração fixos, data e hora pré-preenchidas em Brasília; ao salvar, abre a agenda do dia novo. Os horários disponíveis carregam assim que a tela abre, com `date`, a `durationMinutes` e o `patientId` da própria consulta e `excludeAppointmentId` com o ID dela (o horário atual aparece livre e destacado), e recarregam quando a data muda |
 | `/profissionais/novo` | cadastro de profissional (nome, especialidade, expediente em horário de Brasília, duração padrão e dias de atendimento); ao salvar, volta para `/profissionais` |
 | `/profissionais/[id]/editar` | edição do profissional, já preenchida; mostra as mensagens da API, inclusive a lista de consultas afetadas do 409; profissional inexistente mostra "Profissional não encontrado" |
 | `/profissionais` | link "Novo profissional"; profissionais com link "Editar", especialidade, horário, dias de atendimento e bloqueios futuros; bloqueios da clínica inteira; formulário para criar bloqueio (horário de Brasília) e botão Remover (com confirmação) |
@@ -153,6 +210,11 @@ Valem no cadastro e na edição (na edição, só para os campos enviados):
 | `/pacientes/[id]/editar` | edição do paciente; ao salvar, volta para a página do paciente |
 
 Os formulários mostram as mensagens de erro da API (uma só ou em lista).
+
+## Limitações conhecidas
+
+- `POST /appointments` aceita qualquer duração inteira a partir de 5 minutos (ex.: 7), mas a disponibilidade só aceita múltiplos de 5 até 240. A remarcação de uma consulta assim mostra o erro 400 de duração no lugar dos horários.
+- Na nova consulta, a disponibilidade é consultada a cada tecla no campo de duração: ao digitar "45", o "4" mostra por um instante o erro de duração.
 
 ## Variáveis de ambiente (web)
 

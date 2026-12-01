@@ -45,6 +45,33 @@ export const STATUS_LABEL: Record<AppointmentStatus, string> = {
   completed: 'Concluída',
 };
 
+export interface AvailableSlot {
+  /** UTC, ready for POST /appointments or the reschedule route. */
+  startsAt: string;
+  /** Brasília wall clock, "HH:MM". */
+  time: string;
+}
+
+export type AvailabilityReasonCode =
+  | 'past_date'
+  | 'not_working_day'
+  | 'shift_too_short'
+  | 'day_over'
+  | 'blocked'
+  | 'fully_booked'
+  | 'patient_unavailable';
+
+/** GET /professionals/:id/availability */
+export interface Availability {
+  professionalId: string;
+  date: string;
+  slotMinutes: number;
+  durationMinutes: number;
+  slots: AvailableSlot[];
+  /** `null` when there are slots; otherwise why there are none, with a message ready to show. */
+  reason: { code: AvailabilityReasonCode; message: string } | null;
+}
+
 export interface OccupancyRow {
   availableMinutes: number;
   bookedMinutes: number;

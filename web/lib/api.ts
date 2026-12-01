@@ -48,11 +48,12 @@ async function readErrorMessages(res: Response): Promise<string[]> {
   return [`Não foi possível concluir a operação (erro ${res.status}).`];
 }
 
-async function apiSend<T>(method: 'POST' | 'PATCH' | 'DELETE', path: string, body?: unknown): Promise<T> {
+async function apiSend<T>(method: 'GET' | 'POST' | 'PATCH' | 'DELETE', path: string, body?: unknown): Promise<T> {
   let res: Response;
   try {
     res = await fetch(`${CLIENT_URL}${path}`, {
       method,
+      ...(method === 'GET' ? { cache: 'no-store' as const } : {}),
       ...(body === undefined ? {} : { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }),
     });
   } catch (err) {
@@ -64,6 +65,14 @@ async function apiSend<T>(method: 'POST' | 'PATCH' | 'DELETE', path: string, bod
   if (!res.ok) throw new ApiError(res.status, await readErrorMessages(res));
   if (res.status === 204) return undefined as T;
   return res.json();
+}
+
+/**
+ * GET from the browser (client components), with the same error handling as POST/PATCH: the API's
+ * messages become an `ApiError`, and no connection at all gives the "Não foi possível conectar…" message.
+ */
+export function apiGetClient<T>(path: string): Promise<T> {
+  return apiSend<T>('GET', path);
 }
 
 export function apiPost<T>(path: string, body: unknown): Promise<T> {

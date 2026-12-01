@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import { ApiError, apiPatch, apiPost } from '@/lib/api';
 import { clinicDateISO, clinicDateTimeToUTC, formatClinicTime } from '@/lib/clinic-time';
 import type { Appointment, Patient, Professional } from '@/lib/types';
+import AvailableSlots from './AvailableSlots';
 
 interface Props {
   patients: Patient[];
@@ -109,6 +110,17 @@ export default function AppointmentForm({ patients, professionals, appointment }
           />
         </label>
       </div>
+
+      {/* The time field stays editable by hand; a slot click only fills it in. */}
+      <AvailableSlots
+        professionalId={professionalId}
+        date={date}
+        patientId={patientId || undefined}
+        durationMinutes={durationMinutes}
+        excludeAppointmentId={appointment?.id}
+        selectedTime={time}
+        onSelect={setTime}
+      />
 
       {!rescheduling && (
         <label>

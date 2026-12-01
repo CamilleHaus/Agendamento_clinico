@@ -9,8 +9,16 @@ import { parseHHMM } from '../appointments/clinic-time.js';
 type ProfessionalData = Omit<Professional, 'id'>;
 
 const HHMM = /^(([01]\d|2[0-3]):[0-5]\d|24:00)$/;
-const MIN_SLOT = 5;
-const MAX_SLOT = 240;
+
+/** Limits of `slotMinutes`, also used for the `durationMinutes` of the availability route. */
+export const MIN_SLOT = 5;
+export const MAX_SLOT = 240;
+export const SLOT_STEP = 5;
+
+/** Integer from MIN_SLOT to MAX_SLOT minutes, multiple of SLOT_STEP. */
+export function isValidSlotMinutes(minutes: number): boolean {
+  return Number.isInteger(minutes) && minutes >= MIN_SLOT && minutes <= MAX_SLOT && minutes % SLOT_STEP === 0;
+}
 
 /** Name comparison for duplicates: ignores case and surrounding spaces; accents count. */
 const nameKey = (name: string) => name.trim().toLocaleLowerCase('pt-BR');
@@ -80,8 +88,8 @@ export class ProfessionalsService {
       );
     }
 
-    if (!Number.isInteger(data.slotMinutes) || data.slotMinutes < MIN_SLOT || data.slotMinutes > MAX_SLOT || data.slotMinutes % 5 !== 0) {
-      errors.push(`A duração padrão (slotMinutes) deve ser um número inteiro de ${MIN_SLOT} a ${MAX_SLOT} minutos, múltiplo de 5.`);
+    if (!isValidSlotMinutes(data.slotMinutes)) {
+      errors.push(`A duração padrão (slotMinutes) deve ser um número inteiro de ${MIN_SLOT} a ${MAX_SLOT} minutos, múltiplo de ${SLOT_STEP}.`);
     }
 
     if (data.workDays.length === 0) {

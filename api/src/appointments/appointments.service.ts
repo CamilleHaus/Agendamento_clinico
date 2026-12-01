@@ -142,10 +142,7 @@ export class AppointmentsService {
       );
     }
 
-    // Cancelled appointments free up their slot.
-    const active = this.items.filter(
-      (a) => a.id !== ignoreId && a.status !== 'cancelled' && overlaps(a, start, end),
-    );
+    const active = this.activeOverlapping(start, end, ignoreId);
 
     const professionalClash = active.find((a) => a.professionalId === professional.id);
     if (professionalClash) {
@@ -165,6 +162,15 @@ export class AppointmentsService {
     }
 
     return start;
+  }
+
+  /**
+   * Appointments of anyone that are not cancelled and overlap [start, end), leaving out `ignoreId`.
+   * Cancelled appointments free up their slot. The conflict check of the booking rules, also used
+   * by the availability route so a free slot is always one the booking rules accept.
+   */
+  activeOverlapping(start: Date, end: Date, ignoreId?: string): Appointment[] {
+    return this.items.filter((a) => a.id !== ignoreId && a.status !== 'cancelled' && overlaps(a, start, end));
   }
 
   /**

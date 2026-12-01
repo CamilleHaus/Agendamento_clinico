@@ -429,4 +429,104 @@ describe('API (e2e)', () => {
       await server().patch('/professionals/pro-1').send({ workDays: [1, 2, 3, 4, 5] }).expect(200);
     });
   });
+
+  describe('GET /professionals/:id/availability', () => {
+    // Frozen clock (13/11/2026 09:00 BRT); seed anchored on 16/11/2026, holiday on 07/12.
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ['Date'] });
+      vi.setSystemTime(new Date('2026-11-13T12:00:00.000Z'));
+    });
+
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    const server = () => request(app.getHttpServer());
+    const availability = (professionalId: string, query: string) =>
+      server().get(`/professionals/${professionalId}/availability${query}`);
+    const timesOf = (body: { slots: { time: string }[] }) => body.slots.map((s) => s.time);
+    const PRO1_DAY = [
+      '08:00', '08:30', '09:00', '09:30', '10:00', '10:30', '11:00', '11:30', '12:00',
+      '12:30', '13:00', '13:30', '14:00', '14:30', '15:00', '15:30', '16:00', '16:30',
+    ];
+
+    it('200 with the free slots: UTC startsAt and Brasília time', async () => {
+      const res = await availability('pro-1', '?date=2026-11-19').expect(200);
+      expect(res.body).toMatchObject({ professionalId: 'pro-1', date: '2026-11-19', slotMinutes: 30, durationMinutes: 30, reason: null });
+      expect(timesOf(res.body)).toEqual(PRO1_DAY.filter((t) => t !== '09:30' && t !== '14:30')); // apt-30, apt-31
+      expect(res.body.slots[0]).toEqual({ startsAt: '2026-11-19T11:00:00.000Z', time: '08:00' });
+    });
+
+    it('200 with an empty list and the reason', async () => {
+      const res = await availability('pro-1', '?date=2026-12-07').expect(200);
+      expect(res.body).toEqual({
+        professionalId: 'pro-1',
+        date: '2026-12-07',
+        slotMinutes: 30,
+        durationMinutes: 30,
+        slots: [],
+        reason: { code: 'blocked', message: 'A clínica não atende nesse dia: Feriado (exemplo), em 07/12/2026 (dia inteiro).' },
+      });
+      const saturday = await availability('pro-2', '?date=2026-11-21').expect(200);
+      expect(saturday.body.reason.code).toBe('not_working_day');
+    });
+
+    it('patientId, durationMinutes and excludeAppointmentId', async () => {
+      const patient = await availability('pro-2', '?date=2026-11-20&patientId=pat-20').expect(200);
+      expect(timesOf(patient.body)).not.toContain('14:20'); // pat-20 has apt-39 with pro-3 from 14:20 to 15:00
+      expect(timesOf(patient.body)).not.toContain('14:40');
+      const hour = await availability('pro-1', '?date=2026-11-23&durationMinutes=60').expect(200);
+      expect(hour.body).toMatchObject({ slotMinutes: 30, durationMinutes: 60 });
+      expect(timesOf(hour.body).at(-1)).toBe('16:00');
+      const reschedule = await availability(
+        'pro-1',
+        '?date=2026-11-19&durationMinutes=30&patientId=pat-11&excludeAppointmentId=apt-30',
+      ).expect(200);
+      expect(timesOf(reschedule.body)).toContain('09:30');
+    });
+
+    it('changes after booking and cancelling an appointment', async () => {
+      const booked = await server()
+        .post('/appointments')
+        .send({ patientId: 'pat-5', professionalId: 'pro-1', startsAt: '2026-11-23T11:00:00.000Z', durationMinutes: 30 })
+        .expect(201);
+      expect(timesOf((await availability('pro-1', '?date=2026-11-23').expect(200)).body)).not.toContain('08:00');
+
+      await server().patch(`/appointments/${booked.body.id}/cancel`).expect(200);
+      expect(timesOf((await availability('pro-1', '?date=2026-11-23').expect(200)).body)).toEqual(PRO1_DAY);
+    });
+
+    it('changes after creating and removing a block', async () => {
+      const block = await server()
+        .post('/blocks')
+        .send({ professionalId: 'pro-1', startsAt: '2026-11-23T13:00:00.000Z', endsAt: '2026-11-23T14:00:00.000Z', reason: 'Reunião (exemplo)' })
+        .expect(201);
+      const blocked = timesOf((await availability('pro-1', '?date=2026-11-23').expect(200)).body);
+      expect(blocked).toEqual(PRO1_DAY.filter((t) => t !== '10:00' && t !== '10:30'));
+
+      await server().delete(`/blocks/${block.body.id}`).expect(204);
+      expect(timesOf((await availability('pro-1', '?date=2026-11-23').expect(200)).body)).toEqual(PRO1_DAY);
+    });
+
+    it.each([
+      ['pro-999', '?date=2026-11-23', 404, 'Profissional não encontrado.'],
+      ['pro-1', '', 400, 'Informe o dia com date (AAAA-MM-DD).'],
+      ['pro-1', '?date=', 400, 'Informe o dia com date (AAAA-MM-DD).'],
+      ['pro-1', '?date=2027-02-30', 400, 'O parâmetro date deve ser uma data válida no formato AAAA-MM-DD.'],
+      ['pro-1', '?date=2026-11-23&date=2026-11-23', 400, 'O parâmetro date deve ser uma data válida no formato AAAA-MM-DD.'],
+      ['pro-1', '?date=2026-11-23&durationMinutes=7', 400, 'A duração (durationMinutes) deve ser um número inteiro de 5 a 240 minutos, múltiplo de 5.'],
+      ['pro-1', '?date=2026-11-23&durationMinutes=', 400, 'A duração (durationMinutes) deve ser um número inteiro de 5 a 240 minutos, múltiplo de 5.'],
+      ['pro-1', '?date=2026-11-23&durationMinutes=30&durationMinutes=30', 400, 'A duração (durationMinutes) deve ser um número inteiro de 5 a 240 minutos, múltiplo de 5.'],
+      ['pro-1', '?date=2026-11-23&patientId=pat-999', 400, 'Paciente não encontrado.'],
+      ['pro-1', '?date=2026-11-23&patientId=', 400, 'Paciente não encontrado.'],
+      ['pro-1', '?date=2026-11-23&patientId=pat-1&patientId=pat-1', 400, 'Paciente não encontrado.'],
+      ['pro-1', '?date=2026-11-23&excludeAppointmentId=apt-999', 404, 'Consulta não encontrada.'],
+      ['pro-1', '?date=2026-11-23&excludeAppointmentId=', 404, 'Consulta não encontrada.'],
+      ['pro-1', '?date=2026-11-23&excludeAppointmentId=apt-1&excludeAppointmentId=apt-1', 404, 'Consulta não encontrada.'],
+      ['pro-1', '?date=2026-11-12&durationMinutes=7', 400, 'A duração (durationMinutes) deve ser um número inteiro de 5 a 240 minutos, múltiplo de 5.'],
+    ])('%s%s -> %i', async (professionalId, query, status, message) => {
+      const res = await availability(professionalId, query).expect(status);
+      expect(res.body.message).toBe(message);
+    });
+  });
 });
