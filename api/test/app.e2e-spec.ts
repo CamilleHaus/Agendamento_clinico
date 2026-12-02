@@ -326,16 +326,22 @@ describe('API (e2e)', () => {
         bookedMinutes: 390,
         occupancyRate: 14.4,
         scheduled: 13,
+        confirmed: 0,
         completed: 0,
         cancelled: 1,
+        noShow: 0,
+        noShowRate: null,
       });
       expect(res.body.total).toEqual({
         availableMinutes: 6300,
         bookedMinutes: 910,
         occupancyRate: 14.4,
         scheduled: 30,
+        confirmed: 0,
         completed: 0,
         cancelled: 2,
+        noShow: 0,
+        noShowRate: null,
       });
     });
 
@@ -427,6 +433,124 @@ describe('API (e2e)', () => {
       expect(res.body.appointments.map((a: { id: string }) => a.id)).toEqual(['apt-19', 'apt-26', 'apt-31', 'apt-37']);
       expect(res.body.message[0]).toContain('Profissional Teste A tem 4 consultas agendadas fora do novo horário');
       await server().patch('/professionals/pro-1').send({ workDays: [1, 2, 3, 4, 5] }).expect(200);
+    });
+  });
+
+  describe('appointment status: confirm, cancel, complete, no-show and history', () => {
+    // Frozen clock (13/11/2026 09:00 BRT), before the seed week. apt-1 starts on 16/11 at 08:00 BRT (11:00Z).
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ['Date'] });
+      vi.setSystemTime(new Date('2026-11-13T12:00:00.000Z'));
+    });
+
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    const server = () => request(app.getHttpServer());
+    const act = (id: string, action: string, body?: object) => {
+      const req = server().patch(`/appointments/${id}/${action}`);
+      return body === undefined ? req : req.send(body);
+    };
+
+    it('confirm (200), again (409), then cancel with a reason (200); the history has both', async () => {
+      const confirmed = await act('apt-1', 'confirm').expect(200);
+      expect(confirmed.body).toMatchObject({ id: 'apt-1', status: 'confirmed' });
+      const again = await act('apt-1', 'confirm').expect(409);
+      expect(again.body).toEqual({ statusCode: 409, error: 'Conflict', message: 'Esta consulta já está confirmada.' });
+      await act('apt-1', 'cancel', { reason: '  Paciente viajou  ' }).expect(200);
+
+      const history = await server().get('/appointments/apt-1/history').expect(200);
+      expect(history.body).toEqual([
+        { id: expect.any(String), appointmentId: 'apt-1', action: 'confirm', previousStatus: 'scheduled', newStatus: 'confirmed', reason: null, changedAt: '2026-11-13T12:00:00.000Z' },
+        { id: expect.any(String), appointmentId: 'apt-1', action: 'cancel', previousStatus: 'confirmed', newStatus: 'cancelled', reason: 'Paciente viajou', changedAt: '2026-11-13T12:00:00.000Z' },
+      ]);
+    });
+
+    it('complete and no-show only from the start on (409 before), then nothing else changes it', async () => {
+      const early = await act('apt-1', 'complete').expect(409);
+      expect(early.body.message).toBe(
+        'Esta consulta começa em 16/11/2026 às 08:00 (horário de Brasília) e só pode ser concluída a partir desse horário.',
+      );
+      await act('apt-1', 'no-show').expect(409);
+
+      vi.setSystemTime(new Date('2026-11-16T11:00:00.000Z'));
+      expect((await act('apt-1', 'no-show').expect(200)).body.status).toBe('no_show');
+      for (const action of ['cancel', 'confirm', 'complete', 'no-show']) await act('apt-1', action).expect(409);
+      await server().patch('/appointments/apt-1/reschedule').send({ startsAt: '2026-11-23T11:00:00.000Z' }).expect(409);
+      expect((await act('apt-11', 'complete').expect(409)).body.message).toContain('só pode ser concluída'); // 09:00, not yet
+      vi.setSystemTime(new Date('2026-11-16T12:00:00.000Z'));
+      await act('apt-11', 'complete').expect(200);
+
+      const history = await server().get('/appointments/apt-1/history').expect(200);
+      expect(history.body.map((c: { previousStatus: string; newStatus: string }) => [c.previousStatus, c.newStatus])).toEqual([
+        ['scheduled', 'no_show'],
+      ]);
+    });
+
+    it('cancel is refused once the appointment started', async () => {
+      vi.setSystemTime(new Date('2026-11-16T11:00:00.000Z'));
+      const res = await act('apt-1', 'cancel').expect(409);
+      expect(res.body.message).toBe(
+        'Esta consulta começou em 16/11/2026 às 08:00 (horário de Brasília) e não pode mais ser cancelada. ' +
+          'Marque a consulta como concluída ou como falta.',
+      );
+    });
+
+    it('the seed completed appointment refuses every change', async () => {
+      for (const action of ['no-show', 'cancel', 'confirm', 'complete']) await act('apt-3', action).expect(409);
+      expect((await server().get('/appointments/apt-3/history').expect(200)).body).toEqual([]);
+    });
+
+    it('rescheduling a confirmed appointment puts it back to scheduled and records it', async () => {
+      await act('apt-30', 'confirm').expect(200);
+      const moved = await server().patch('/appointments/apt-30/reschedule').send({ startsAt: '2026-11-23T13:00:00.000Z' }).expect(200);
+      expect(moved.body.status).toBe('scheduled');
+      const history = await server().get('/appointments/apt-30/history').expect(200);
+      expect(history.body.map((c: { action: string }) => c.action)).toEqual(['confirm', 'reschedule']);
+    });
+
+    it('404 for an unknown appointment in every action and in the history', async () => {
+      for (const action of ['confirm', 'cancel', 'complete', 'no-show']) {
+        expect((await act('apt-999', action).expect(404)).body.message).toBe('Consulta não encontrada.');
+      }
+      await server().get('/appointments/apt-999/history').expect(404);
+    });
+
+    it('400 for a reason longer than 500 characters or not a text, and nothing changes', async () => {
+      const long = await act('apt-1', 'confirm', { reason: 'x'.repeat(501) }).expect(400);
+      expect(long.body.message).toEqual(['O motivo (reason) pode ter no máximo 500 caracteres.']);
+      await act('apt-1', 'cancel', { reason: 42 }).expect(400);
+      expect((await server().get('/appointments/apt-1').expect(200)).body.status).toBe('scheduled');
+      expect((await server().get('/appointments/apt-1/history').expect(200)).body).toEqual([]);
+      // Exactly 500, null and blank are fine.
+      await act('apt-1', 'confirm', { reason: 'x'.repeat(500) }).expect(200);
+      await act('apt-1', 'cancel', { reason: '   ' }).expect(200);
+      const history = await server().get('/appointments/apt-1/history').expect(200);
+      expect(history.body.map((c: { reason: string | null }) => c.reason?.length ?? null)).toEqual([500, null]);
+      await act('apt-11', 'confirm', { reason: null }).expect(200);
+    });
+
+    it('a confirmed appointment still holds its slot and blocks a schedule block', async () => {
+      await act('apt-30', 'confirm').expect(200);
+      await server()
+        .post('/appointments')
+        .send({ patientId: 'pat-5', professionalId: 'pro-1', startsAt: '2026-11-19T12:30:00.000Z', durationMinutes: 30 })
+        .expect(409);
+      await server()
+        .post('/blocks')
+        .send({ professionalId: 'pro-1', startsAt: '2026-11-19T12:00:00.000Z', endsAt: '2026-11-19T14:00:00.000Z', reason: 'Reunião (exemplo)' })
+        .expect(409);
+    });
+
+    it('the report counts confirmed and no-show appointments', async () => {
+      await act('apt-12', 'confirm').expect(200);
+      vi.setSystemTime(new Date('2026-11-16T23:00:00.000Z'));
+      await act('apt-1', 'complete').expect(200);
+      await act('apt-11', 'no-show').expect(200);
+      const res = await server().get('/reports/occupancy?from=2026-11-16&to=2026-11-16').expect(200);
+      expect(res.body.professionals[0]).toMatchObject({ bookedMinutes: 90, scheduled: 0, confirmed: 1, completed: 1, noShow: 1, noShowRate: 50 });
+      expect(res.body.total).toMatchObject({ confirmed: 1, completed: 1, noShow: 1, noShowRate: 50 });
     });
   });
 

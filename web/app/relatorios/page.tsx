@@ -49,8 +49,9 @@ async function Report({ searchParams }: { searchParams: PageProps<'/relatorios'>
       {report && (
         <>
           <p className="muted">
-            Ocupação = minutos agendados (consultas agendadas e concluídas) ÷ minutos disponíveis (expediente nos dias de
-            atendimento, menos os bloqueios). Datas e horários de Brasília.
+            Ocupação = minutos agendados (todas as consultas que não foram canceladas) ÷ minutos disponíveis (expediente
+            nos dias de atendimento, menos os bloqueios). Taxa de faltas = faltas ÷ (concluídas + faltas); consultas
+            ainda agendadas ou confirmadas ficam fora dessa conta. Datas e horários de Brasília.
           </p>
           <OccupancyTable report={report} />
           <p>

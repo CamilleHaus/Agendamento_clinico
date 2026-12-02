@@ -7,6 +7,7 @@ import { isWithinWorkHours, isWorkDay } from './work-schedule.js';
 import { AppointmentsService } from '../appointments/appointments.service.js';
 import { affectedAppointmentsConflict, scheduledCount } from '../appointments/affected-appointments.js';
 import { PatientsService } from '../patients/patients.service.js';
+import { isOpen } from '../appointments/appointment-status.js';
 
 /**
  * Creating and editing professionals. Kept apart from ProfessionalsService because editing reads
@@ -36,7 +37,7 @@ export class ProfessionalsAdminService {
     const now = Date.now();
     const affected = this.appointments
       .findAll({ professionalId: id })
-      .filter((a) => a.status === 'scheduled' && Date.parse(a.startsAt) > now)
+      .filter((a) => isOpen(a.status) && Date.parse(a.startsAt) > now)
       .filter((a) => {
         const start = new Date(a.startsAt);
         return !isWorkDay(next, start) || !isWithinWorkHours(next, start, a.durationMinutes);

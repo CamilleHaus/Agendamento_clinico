@@ -34,6 +34,22 @@ describeInEachTimeZone('PatientHistory shows dates and times in Brasília', () =
   });
 });
 
+describe('PatientHistory with the new statuses', () => {
+  it('shows Confirmada and Falta, with their badge classes', () => {
+    render(
+      <PatientHistory
+        appointments={[
+          { ...appointments[2], id: 'apt-c', status: 'confirmed' },
+          { ...appointments[1], id: 'apt-n', status: 'no_show' },
+        ]}
+        professionals={professionals}
+      />,
+    );
+    expect(rows().map((cells) => cells[3])).toEqual(['Falta', 'Confirmada']);
+    expect(screen.getAllByRole('row').slice(1).map((row) => row.className)).toEqual(['status-no_show', 'status-confirmed']);
+  });
+});
+
 describe('PatientHistory without appointments', () => {
   it('says there is none', () => {
     render(<PatientHistory appointments={[]} professionals={professionals} />);

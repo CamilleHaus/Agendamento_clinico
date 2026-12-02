@@ -68,8 +68,8 @@ export class BlocksService {
       throw new BadRequestException('O fim do bloqueio (endsAt) deve ser depois do início (startsAt).');
     }
 
-    // Scheduled appointments must be rescheduled or cancelled first; cancelled and completed ones do not matter.
-    const affected = this.appointments.scheduledOverlapping(professionalId, start, end);
+    // Open appointments (scheduled or confirmed) must be rescheduled or cancelled first; final ones do not matter.
+    const affected = this.appointments.openOverlapping(professionalId, start, end);
     if (affected.length > 0) {
       const who = professional ? professional.name : 'A clínica';
       throw affectedAppointmentsConflict(

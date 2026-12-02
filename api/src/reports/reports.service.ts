@@ -5,6 +5,7 @@ import { ProfessionalsService } from '../professionals/professionals.service.js'
 import { clinicDate, clinicDayStart, isoWeekdayOf, parseHHMM } from '../appointments/clinic-time.js';
 import type { Professional } from '../professionals/professional.entity.js';
 import type { ScheduleBlock } from '../blocks/schedule-block.entity.js';
+import type { Appointment } from '../appointments/appointment.entity.js';
 
 const MINUTE_MS = 60_000;
 const DAY_MS = 86_400_000;
@@ -17,9 +18,18 @@ export interface OccupancyRow {
   /** bookedMinutes / availableMinutes, in percent with one decimal place; 0 when nothing is available. */
   occupancyRate: number;
   scheduled: number;
+  confirmed: number;
   completed: number;
   cancelled: number;
+  noShow: number;
+  /**
+   * noShow / (completed + noShow), in percent with one decimal place; `null` when both are 0.
+   * Open appointments (scheduled, confirmed) are left out.
+   */
+  noShowRate: number | null;
 }
+
+type Counter = 'availableMinutes' | 'bookedMinutes' | 'scheduled' | 'confirmed' | 'completed' | 'cancelled' | 'noShow';
 
 export interface OccupancyReport {
   from: string;
@@ -63,8 +73,12 @@ function coveredMinutes(intervals: Interval[], within: Interval): number {
   return total / MINUTE_MS;
 }
 
-const rate = (booked: number, available: number) =>
-  available === 0 ? 0 : Math.round((booked / available) * 1000) / 10;
+const percent = (part: number, whole: number) => Math.round((part / whole) * 1000) / 10;
+
+const rate = (booked: number, available: number) => (available === 0 ? 0 : percent(booked, available));
+
+const noShowRate = (completed: number, noShow: number) =>
+  completed + noShow === 0 ? null : percent(noShow, completed + noShow);
 
 @Injectable()
 export class ReportsService {
@@ -95,30 +109,41 @@ export class ReportsService {
 
     const rows = this.professionals.findAll().map((pro) => {
       const mine = inPeriod.filter((a) => a.professionalId === pro.id);
+      // Every appointment that is not cancelled books its minutes (scheduled, confirmed, completed, no-show).
       const bookedMinutes = mine
-        .filter((a) => a.status === 'scheduled' || a.status === 'completed')
+        .filter((a) => a.status !== 'cancelled')
         .reduce((sum, a) => sum + a.durationMinutes, 0);
       const availableMinutes = this.availableMinutes(pro, days, blocks);
+      const count = (status: Appointment['status']) => mine.filter((a) => a.status === status).length;
+      const completed = count('completed');
+      const noShow = count('no_show');
       return {
         professionalId: pro.id,
         professionalName: pro.name,
         availableMinutes,
         bookedMinutes,
         occupancyRate: rate(bookedMinutes, availableMinutes),
-        scheduled: mine.filter((a) => a.status === 'scheduled').length,
-        completed: mine.filter((a) => a.status === 'completed').length,
-        cancelled: mine.filter((a) => a.status === 'cancelled').length,
+        scheduled: count('scheduled'),
+        confirmed: count('confirmed'),
+        completed,
+        cancelled: count('cancelled'),
+        noShow,
+        noShowRate: noShowRate(completed, noShow),
       };
     });
 
-    const sum = (key: keyof OccupancyRow) => rows.reduce((total, row) => total + row[key], 0);
+    // The total's rates come from the sums, not from the average of the rows.
+    const sum = (key: Counter) => rows.reduce((total, row) => total + row[key], 0);
     const total: OccupancyRow = {
       availableMinutes: sum('availableMinutes'),
       bookedMinutes: sum('bookedMinutes'),
       occupancyRate: rate(sum('bookedMinutes'), sum('availableMinutes')),
       scheduled: sum('scheduled'),
+      confirmed: sum('confirmed'),
       completed: sum('completed'),
       cancelled: sum('cancelled'),
+      noShow: sum('noShow'),
+      noShowRate: noShowRate(sum('completed'), sum('noShow')),
     };
     return { from, to, professionals: rows, total };
   }

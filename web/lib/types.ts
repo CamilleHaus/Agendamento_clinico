@@ -26,7 +26,8 @@ export interface Patient {
   birthDate: string;
 }
 
-export type AppointmentStatus = 'scheduled' | 'cancelled' | 'completed';
+/** Open: scheduled, confirmed. Final: cancelled, completed, no_show. */
+export type AppointmentStatus = 'scheduled' | 'confirmed' | 'cancelled' | 'completed' | 'no_show';
 
 export interface Appointment {
   id: string;
@@ -41,8 +42,10 @@ export interface Appointment {
 
 export const STATUS_LABEL: Record<AppointmentStatus, string> = {
   scheduled: 'Agendada',
+  confirmed: 'Confirmada',
   cancelled: 'Cancelada',
   completed: 'Concluída',
+  no_show: 'Falta',
 };
 
 export interface AvailableSlot {
@@ -78,8 +81,12 @@ export interface OccupancyRow {
   /** Percent with one decimal place, e.g. 14.4. */
   occupancyRate: number;
   scheduled: number;
+  confirmed: number;
   completed: number;
   cancelled: number;
+  noShow: number;
+  /** noShow / (completed + noShow) in percent, one decimal place; `null` when both are 0. */
+  noShowRate: number | null;
 }
 
 export interface OccupancyReport {

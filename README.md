@@ -74,8 +74,12 @@ npm test          # unitários (Vitest + Testing Library), rodam em vários fuso
 | GET | `/appointments?professionalId=&patientId=&date=YYYY-MM-DD` | lista e filtra (`date` = dia no horário de Brasília) |
 | GET | `/appointments/:id` | 404 se não existir |
 | POST | `/appointments` | cria com status `scheduled` |
-| PATCH | `/appointments/:id/reschedule` | `{ "startsAt": "<ISO com fuso>" }`; muda só data e hora, mantendo o ID (ver abaixo) |
-| PATCH | `/appointments/:id/cancel` | muda status para `cancelled` |
+| PATCH | `/appointments/:id/reschedule` | `{ "startsAt": "<ISO com fuso>" }`; muda só data e hora, mantendo o ID (ver abaixo); segue as [transições de status](#status-da-consulta) |
+| PATCH | `/appointments/:id/confirm` | `scheduled` → `confirmed`, antes do início; corpo opcional `{ "reason": "..." }`; 409 se a transição não for permitida, 404 se não existir |
+| PATCH | `/appointments/:id/cancel` | `scheduled`/`confirmed` → `cancelled`, antes do início; corpo opcional `{ "reason": "..." }`; 409/404 como acima |
+| PATCH | `/appointments/:id/complete` | `scheduled`/`confirmed` → `completed`, a partir do início; corpo opcional `{ "reason": "..." }`; 409/404 como acima |
+| PATCH | `/appointments/:id/no-show` | `scheduled`/`confirmed` → `no_show` (falta), a partir do início; corpo opcional `{ "reason": "..." }`; 409/404 como acima |
+| GET | `/appointments/:id/history` | [histórico de status](#histórico-de-status), do mais antigo ao mais recente; 404 se não existir |
 | GET | `/blocks?professionalId=&from=&to=` | bloqueios de agenda; `from`/`to` são dias de Brasília (`AAAA-MM-DD`, inclusivos; 400 se inválidos); com `professionalId`, inclui os da clínica inteira |
 | POST | `/blocks` | `{ professionalId?: string \| null, startsAt, endsAt, reason }`; `null` ou ausente = clínica inteira (ver abaixo) |
 | DELETE | `/blocks/:id` | 204; 404 se não existir |
@@ -92,7 +96,65 @@ Valem no cadastro (`POST /appointments`) e na remarcação (`PATCH /appointments
 - não se sobrepõe a um bloqueio do profissional nem da clínica inteira (409, com o motivo e o período do bloqueio);
 - sem sobreposição com outra consulta do profissional nem do paciente (409). Intervalos semiabertos: consultas encostadas não se sobrepõem; canceladas não bloqueiam; na remarcação, a própria consulta não conta como conflito.
 
-Na remarcação, profissional, paciente, duração e observações ficam iguais. Só consultas `scheduled` podem ser remarcadas: cancelada ou concluída dá 409, e consulta inexistente dá 404.
+Na remarcação, profissional, paciente, duração e observações ficam iguais. Só consultas abertas (`scheduled` ou `confirmed`) que ainda não começaram podem ser remarcadas; senão, 409 (ver [Status da consulta](#status-da-consulta)). Consulta inexistente dá 404. Uma consulta confirmada volta para `scheduled` ao ser remarcada.
+
+Para os conflitos de horário (no agendamento e na disponibilidade), toda consulta que não está cancelada ocupa o horário: agendada, confirmada, concluída ou falta.
+
+### Status da consulta
+
+```
+                 confirmar
+   scheduled ──────────────► confirmed
+   (agendada)                (confirmada)
+       │  ▲                      │
+       │  └──── remarcar ────────┤   antes do início
+       │                         │
+       ├──── cancelar ───────────┤──► cancelled  (cancelada)  antes do início
+       ├──── concluir ───────────┤──► completed  (concluída)  a partir do início
+       └──── marcar falta ───────┘──► no_show    (falta)      a partir do início
+```
+
+- **Abertos** (ainda ocupam o horário e podem mudar): `scheduled` e `confirmed`.
+- **Finais** (não mudam mais): `cancelled`, `completed` e `no_show`.
+
+| Ação | Rota | De | Para | Quando |
+|---|---|---|---|---|
+| confirmar | `PATCH /appointments/:id/confirm` | `scheduled` | `confirmed` | antes do início |
+| cancelar | `PATCH /appointments/:id/cancel` | `scheduled`, `confirmed` | `cancelled` | antes do início |
+| concluir | `PATCH /appointments/:id/complete` | `scheduled`, `confirmed` | `completed` | a partir do início |
+| marcar falta | `PATCH /appointments/:id/no-show` | `scheduled`, `confirmed` | `no_show` | a partir do início |
+| remarcar | `PATCH /appointments/:id/reschedule` | `scheduled`, `confirmed` | `scheduled` | antes do início |
+
+- "Começou" é `startsAt <= agora`, a mesma comparação que as regras de agendamento usam para "no passado".
+- Remarcar uma consulta confirmada volta para agendada: a confirmação valia para o horário antigo.
+- Consulta inexistente: 404 "Consulta não encontrada.", antes de qualquer regra.
+- Toda recusa é 409 com o motivo em português, por exemplo: "Esta consulta já está confirmada.", "Esta consulta está cancelada e não pode ser confirmada. Só consultas agendadas podem ser confirmadas.", "Esta consulta começa em 02/02/2027 às 10:00 (horário de Brasília) e só pode ser concluída a partir desse horário." ou "Esta consulta começou em … e não pode mais ser cancelada. Marque a consulta como concluída ou como falta."
+- Confirmar, cancelar, concluir e marcar falta aceitam um corpo opcional `{ "reason": "..." }`: texto de até 500 caracteres (senão, 400 e nada muda). É guardado sem espaços nas pontas; ausente, `null` ou em branco vira `null`.
+
+As regras ficam em `api/src/appointments/appointment-status.ts`, que também exporta `isOpen(status)` para os outros serviços (bloqueios e mudança de expediente consideram as consultas abertas).
+
+### Histórico de status
+
+`GET /appointments/:id/history` lista as mudanças de status da consulta, da mais antiga à mais recente (404 se a consulta não existir):
+
+```json
+[
+  {
+    "id": "…",
+    "appointmentId": "apt-1",
+    "action": "no_show",
+    "previousStatus": "scheduled",
+    "newStatus": "no_show",
+    "reason": null,
+    "changedAt": "2026-11-23T11:05:00.000Z"
+  }
+]
+```
+
+- `action`: `confirm`, `cancel`, `complete`, `no_show` ou `reschedule`; `changedAt` em UTC.
+- Só entram mudanças bem-sucedidas; recusas não geram registro.
+- Remarcar uma consulta agendada (o status não muda) não gera registro; remarcar uma confirmada gera (`confirmed` → `scheduled`, `action: reschedule`).
+- O histórico fica em memória, como o resto dos dados. As consultas do seed começam sem histórico.
 
 ### Horários disponíveis
 
@@ -157,16 +219,17 @@ Um bloqueio (`ScheduleBlock`) tira um período da agenda de um profissional (fol
 `POST /blocks`:
 
 - `endsAt` precisa ser depois de `startsAt`, `reason` não pode ser vazio e o profissional precisa existir; senão, 400.
-- Se houver consultas **agendadas** do profissional (ou de qualquer profissional, se o bloqueio for da clínica) no período, dá 409. O `message` lista as consultas afetadas (ID, paciente, profissional, data e hora em Brasília), e `appointments` traz os mesmos dados estruturados. Elas precisam ser remarcadas ou canceladas antes. Consultas canceladas e concluídas não impedem o bloqueio.
+- Se houver consultas **abertas** (agendadas ou confirmadas) do profissional (ou de qualquer profissional, se o bloqueio for da clínica) no período, dá 409. O `message` lista as consultas afetadas (ID, paciente, profissional, data e hora em Brasília), e `appointments` traz os mesmos dados estruturados. Elas precisam ser remarcadas ou canceladas antes. Consultas canceladas, concluídas e faltas não impedem o bloqueio.
 
 ### Relatório de ocupação
 
 `GET /reports/occupancy` devolve `{ from, to, professionals: [...], total }`, com uma linha por profissional (`professionalId`, `professionalName`) e a linha de total. Cada linha traz:
 
 - `availableMinutes`: soma de `workEnd − workStart` nos dias do período que estão no `workDays` do profissional, menos a parte desse expediente coberta por bloqueios do profissional ou da clínica (bloqueios sobrepostos contam uma vez só);
-- `bookedMinutes`: soma das durações das consultas **agendadas e concluídas** que começam no período (dia de Brasília);
+- `bookedMinutes`: soma das durações das consultas **que não estão canceladas** (agendadas, confirmadas, concluídas e faltas) que começam no período (dia de Brasília);
 - `occupancyRate`: `bookedMinutes / availableMinutes` em percentual, com 1 casa decimal (`0` quando `availableMinutes` é 0). No total, é calculado sobre as somas, não pela média das linhas;
-- `scheduled`, `completed`, `cancelled`: contagem das consultas que começam no período, por status.
+- `scheduled`, `confirmed`, `completed`, `cancelled`, `noShow`: contagem das consultas que começam no período, por status;
+- `noShowRate`: `noShow / (completed + noShow)` em percentual, com 1 casa decimal; `null` quando `completed` e `noShow` são 0. As consultas ainda abertas (agendadas e confirmadas) ficam fora dessa conta. No total, é calculado sobre as somas, não pela média das linhas.
 
 O módulo `reports` só lê os services de profissionais, consultas e bloqueios.
 
@@ -180,7 +243,7 @@ Valem no cadastro e na edição. Na edição, o que é validado é o resultado f
 - `workDays`: lista não vazia de dias ISO de 1 (segunda) a 7 (domingo), sem repetição; é guardada em ordem.
 - Qualquer regra violada dá 400; se forem várias, a resposta traz todas em lista.
 - **Nome duplicado:** outro profissional com o mesmo nome, ignorando maiúsculas e espaços nas pontas (acentos contam), dá 409. Na edição, o próprio profissional não conflita consigo mesmo.
-- **Consultas afetadas:** se a edição de `workStart`, `workEnd` ou `workDays` deixar alguma consulta **agendada e futura** do profissional fora do novo expediente, ou num dia em que ele não atende mais, dá 409 e nada muda. A lista das consultas afetadas vem no mesmo formato do 409 de bloqueios, para remarcar ou cancelar antes. Consultas canceladas, concluídas ou passadas não impedem a mudança.
+- **Consultas afetadas:** se a edição de `workStart`, `workEnd` ou `workDays` deixar alguma consulta **aberta (agendada ou confirmada) e futura** do profissional fora do novo expediente, ou num dia em que ele não atende mais, dá 409 e nada muda. A lista das consultas afetadas vem no mesmo formato do 409 de bloqueios, para remarcar ou cancelar antes. Consultas canceladas, concluídas, faltas ou passadas não impedem a mudança.
 
 Um profissional novo já pode receber consultas e bloqueios e entra no relatório de ocupação.
 
@@ -197,21 +260,27 @@ Valem no cadastro e na edição (na edição, só para os campos enviados):
 
 | Rota | O que faz |
 |---|---|
-| `/agenda?date=` | consultas do dia, por profissional; as agendadas têm **Remarcar** e **Cancelar** (com confirmação). A coluna mostra "Não atende neste dia" fora dos dias de atendimento e o período e o motivo dos bloqueios do dia |
+| `/agenda?date=` | consultas do dia, por profissional, com o status (Agendada, Confirmada, Cancelada, Concluída, Falta). Botões conforme o status e o horário: agendada antes do início, **Confirmar**, **Remarcar** e **Cancelar**; confirmada antes do início, **Remarcar** e **Cancelar**; agendada ou confirmada a partir do início, **Concluir** e **Marcar falta**; cancelada, concluída ou falta, nenhum. Os botões trocam sozinhos quando o horário de início chega, sem recarregar a página. Cancelar, Concluir e Marcar falta pedem confirmação ("Depois disso, não é possível desfazer."); se a API recusar, a mensagem dela aparece. A regra fica em `web/lib/appointment-actions.ts`. A coluna mostra "Não atende neste dia" fora dos dias de atendimento e o período e o motivo dos bloqueios do dia |
 | `/agendamentos/novo` | nova consulta. Escolhidos profissional e data, mostra os **Horários disponíveis (horário de Brasília)**, consultando a disponibilidade com `date`, a `durationMinutes` do formulário e o `patientId` só se o paciente já foi escolhido; recarrega a cada mudança. Um clique num horário preenche a hora (o horário escolhido fica destacado); o campo Hora continua editável à mão. Sem horários, mostra o motivo; erro da API ou sem conexão, a mensagem |
-| `/agendamentos/[id]/remarcar` | remarcação: paciente, profissional e duração fixos, data e hora pré-preenchidas em Brasília; ao salvar, abre a agenda do dia novo. Os horários disponíveis carregam assim que a tela abre, com `date`, a `durationMinutes` e o `patientId` da própria consulta e `excludeAppointmentId` com o ID dela (o horário atual aparece livre e destacado), e recarregam quando a data muda |
+| `/agendamentos/[id]/remarcar` | remarcação: paciente, profissional e duração fixos, data e hora pré-preenchidas em Brasília; ao salvar, abre a agenda do dia novo. Os horários disponíveis carregam assim que a tela abre, com `date`, a `durationMinutes` e o `patientId` da própria consulta e `excludeAppointmentId` com o ID dela (o horário atual aparece livre e destacado), e recarregam quando a data muda. Se a consulta não puder mais ser remarcada (cancelada, concluída, falta, ou já começou), mostra a mesma recusa da API no lugar do formulário |
 | `/profissionais/novo` | cadastro de profissional (nome, especialidade, expediente em horário de Brasília, duração padrão e dias de atendimento); ao salvar, volta para `/profissionais` |
 | `/profissionais/[id]/editar` | edição do profissional, já preenchida; mostra as mensagens da API, inclusive a lista de consultas afetadas do 409; profissional inexistente mostra "Profissional não encontrado" |
 | `/profissionais` | link "Novo profissional"; profissionais com link "Editar", especialidade, horário, dias de atendimento e bloqueios futuros; bloqueios da clínica inteira; formulário para criar bloqueio (horário de Brasília) e botão Remover (com confirmação) |
-| `/relatorios?from=&to=` | relatório de ocupação; período padrão: a semana atual (segunda a domingo, em Brasília); tabela por profissional mais o total e botão **Exportar CSV** (gerado no navegador, mesmas colunas, separador `;`, decimal com vírgula, UTF-8 com BOM); período inválido mostra a mensagem da API |
+| `/relatorios?from=&to=` | relatório de ocupação; período padrão: a semana atual (segunda a domingo, em Brasília); tabela por profissional mais o total, com as colunas Profissional, Disponível (min), Agendado (min), Ocupação (%), Agendadas, Concluídas, Canceladas, **Confirmadas**, **Faltas** e **Taxa de faltas (%)** ("—" quando não há taxa), e botão **Exportar CSV** (gerado no navegador, mesmas colunas na mesma ordem, separador `;`, decimal com vírgula, UTF-8 com BOM; sem taxa, a célula fica vazia); período inválido mostra a mensagem da API |
 | `/pacientes?q=` | lista e busca; o nome leva à página do paciente; link "Novo paciente" |
 | `/pacientes/novo` | cadastro de paciente; ao salvar, volta para a lista |
-| `/pacientes/[id]` | dados do paciente, botão Editar e histórico de consultas (passadas, futuras e canceladas, com data e hora em Brasília); paciente inexistente mostra "Paciente não encontrado" |
+| `/pacientes/[id]` | dados do paciente, botão Editar e histórico de consultas (passadas, futuras e canceladas, com data e hora em Brasília e o status: Agendada, Confirmada, Cancelada, Concluída ou Falta); paciente inexistente mostra "Paciente não encontrado" |
 | `/pacientes/[id]/editar` | edição do paciente; ao salvar, volta para a página do paciente |
 
 Os formulários mostram as mensagens de erro da API (uma só ou em lista).
 
 ## Limitações conhecidas
+
+- O histórico de status e o motivo (`reason`) só existem na API: a web não mostra o histórico nem tem campo de motivo.
+- Não dá para desfazer uma consulta cancelada, concluída ou marcada como falta.
+- O histórico não diz quem fez a mudança e some ao reiniciar a API, como o resto dos dados.
+- Remarcar não guarda o horário antigo nem o novo no histórico e não aceita motivo.
+- Nada é marcado sozinho: uma consulta que passou sem ser concluída nem marcada como falta continua aberta (na agenda, com Concluir e Marcar falta; no relatório, fora da taxa de faltas).
 
 - `POST /appointments` aceita qualquer duração inteira a partir de 5 minutos (ex.: 7), mas a disponibilidade só aceita múltiplos de 5 até 240. A remarcação de uma consulta assim mostra o erro 400 de duração no lugar dos horários.
 - Na nova consulta, a disponibilidade é consultada a cada tecla no campo de duração: ao digitar "45", o "4" mostra por um instante o erro de duração.

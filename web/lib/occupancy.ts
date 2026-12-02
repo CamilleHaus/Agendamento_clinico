@@ -25,10 +25,17 @@ export const OCCUPANCY_COLUMNS = [
   'Agendadas',
   'Concluídas',
   'Canceladas',
+  // Added later, at the end, so the older columns keep their position in the CSV.
+  'Confirmadas',
+  'Faltas',
+  'Taxa de faltas (%)',
 ] as const;
 
-/** The table rows (professionals, then the total), with the same cells as the CSV. */
-export function occupancyRows(report: OccupancyReport): string[][] {
+/**
+ * The table rows (professionals, then the total), with the same cells as the CSV. A row without a
+ * no-show rate (no completed and no no-show appointments) shows `noRate`: "—" in the table, empty in the CSV.
+ */
+export function occupancyRows(report: OccupancyReport, noRate = '—'): string[][] {
   const cells = (name: string, r: OccupancyReport['total']) => [
     name,
     String(r.availableMinutes),
@@ -37,6 +44,9 @@ export function occupancyRows(report: OccupancyReport): string[][] {
     String(r.scheduled),
     String(r.completed),
     String(r.cancelled),
+    String(r.confirmed),
+    String(r.noShow),
+    r.noShowRate === null ? noRate : formatRate(r.noShowRate),
   ];
   return [...report.professionals.map((r) => cells(r.professionalName, r)), cells('Total', report.total)];
 }
@@ -47,7 +57,7 @@ function csvCell(value: string): string {
 
 /** CSV with the table's columns, ";" as separator and CRLF line endings. */
 export function occupancyCsv(report: OccupancyReport): string {
-  return [[...OCCUPANCY_COLUMNS], ...occupancyRows(report)]
+  return [[...OCCUPANCY_COLUMNS], ...occupancyRows(report, '')]
     .map((row) => row.map(csvCell).join(';'))
     .join('\r\n')
     .concat('\r\n');

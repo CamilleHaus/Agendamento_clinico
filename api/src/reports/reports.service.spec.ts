@@ -131,6 +131,60 @@ describe('ReportsService.occupancy', () => {
     expect(ctx.reports.occupancy('2026-11-20', '2026-11-20').professionals[2].scheduled).toBe(2);
   });
 
+  describe('confirmed and no-show appointments', () => {
+    // 16/11: pro-1 has apt-1 (08:00), apt-11 (09:00), apt-12 (10:30) and apt-13 (cancelled);
+    // pro-2 has apt-2 (09:20) and apt-14 (10:00); pro-3 has apt-15 (13:40) and apt-16 (16:20).
+    const counters = (r: ReturnType<ReportsService['occupancy']>['total']) => ({
+      bookedMinutes: r.bookedMinutes,
+      scheduled: r.scheduled,
+      confirmed: r.confirmed,
+      completed: r.completed,
+      cancelled: r.cancelled,
+      noShow: r.noShow,
+      noShowRate: r.noShowRate,
+    });
+
+    it('starts with no confirmed or no-show appointments and no rate', () => {
+      const report = ctx.reports.occupancy('2026-11-16', '2026-11-16');
+      expect(counters(report.professionals[0])).toEqual({
+        bookedMinutes: 90, scheduled: 3, confirmed: 0, completed: 0, cancelled: 1, noShow: 0, noShowRate: null,
+      });
+      expect(report.total.noShowRate).toBeNull();
+    });
+
+    it('counts confirmed, completed and no-show; all of them book minutes; the rate leaves open ones out', () => {
+      ctx.appointments.confirm('apt-12');
+      vi.setSystemTime(new Date('2026-11-16T23:00:00.000Z')); // the whole day has started
+      ctx.appointments.complete('apt-1');
+      ctx.appointments.noShow('apt-11');
+      ctx.appointments.complete('apt-2');
+      ctx.appointments.complete('apt-14');
+      ctx.appointments.noShow('apt-15');
+
+      const report = ctx.reports.occupancy('2026-11-16', '2026-11-16');
+      // pro-1: 1 completed, 1 no-show, apt-12 confirmed (open, outside the rate) -> 1 / 2 = 50%.
+      expect(counters(report.professionals[0])).toEqual({
+        bookedMinutes: 90, scheduled: 0, confirmed: 1, completed: 1, cancelled: 1, noShow: 1, noShowRate: 50,
+      });
+      // pro-2: 2 completed, 0 no-show -> 0% (not null).
+      expect(report.professionals[1].noShowRate).toBe(0);
+      // pro-3: 0 completed, 1 no-show -> 100%; apt-16 is still open.
+      expect(counters(report.professionals[2])).toMatchObject({ scheduled: 1, noShow: 1, noShowRate: 100 });
+      // Total from the sums: 2 no-shows / (3 completed + 2 no-shows) = 40%, not the average of the rows (50%).
+      expect(counters(report.total)).toEqual({
+        bookedMinutes: 210, scheduled: 1, confirmed: 1, completed: 3, cancelled: 1, noShow: 2, noShowRate: 40,
+      });
+    });
+
+    it('rounds the rate to one decimal place', () => {
+      vi.setSystemTime(new Date('2026-11-16T23:00:00.000Z'));
+      ctx.appointments.noShow('apt-1');
+      ctx.appointments.complete('apt-11');
+      ctx.appointments.complete('apt-12');
+      expect(ctx.reports.occupancy('2026-11-16', '2026-11-16').professionals[0].noShowRate).toBe(33.3);
+    });
+  });
+
   describe('validation (400)', () => {
     it.each([
       [undefined, '2026-11-20', 'Informe o período com from e to (AAAA-MM-DD).'],

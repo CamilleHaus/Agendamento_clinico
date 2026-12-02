@@ -4,6 +4,7 @@ import { validateSync } from 'class-validator';
 import { AppointmentsService } from './appointments.service.js';
 import { CreateAppointmentDto } from './dto/create-appointment.dto.js';
 import { RescheduleAppointmentDto } from './dto/reschedule-appointment.dto.js';
+import { StatusChangeDto } from './dto/status-change.dto.js';
 import { clinicDate } from './clinic-time.js';
 import { appointments as seed } from '../data/seed.js';
 import { PatientsService } from '../patients/patients.service.js';
@@ -143,15 +144,27 @@ describe('AppointmentsService', () => {
     });
   });
 
-  it('cancels an appointment and throws 404 for unknown ids', () => {
-    expect(service.cancel('apt-1').status).toBe('cancelled');
-    expect(service.findOne('apt-1').status).toBe('cancelled');
-    expect(() => service.cancel('nope')).toThrow(NotFoundException);
-  });
+  describe('before the scheduled week starts', () => {
+    // Cancelling is only allowed before the start, so the clock is frozen before the seed week.
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ['Date'] });
+      vi.setSystemTime(NOW);
+    });
 
-  it('does not mutate the shared seed', () => {
-    service.cancel('apt-2');
-    expect(makeService().findOne('apt-2').status).toBe('scheduled');
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it('cancels an appointment and throws 404 for unknown ids', () => {
+      expect(service.cancel('apt-1').status).toBe('cancelled');
+      expect(service.findOne('apt-1').status).toBe('cancelled');
+      expect(() => service.cancel('nope')).toThrow(NotFoundException);
+    });
+
+    it('does not mutate the shared seed', () => {
+      service.cancel('apt-2');
+      expect(makeService().findOne('apt-2').status).toBe('scheduled');
+    });
   });
 
   describe('create', () => {
@@ -418,11 +431,11 @@ describe('AppointmentsService', () => {
     it('409 for cancelled and completed appointments', () => {
       const cancelled = expectHttpError(() => reschedule('apt-13', '2026-11-23T13:00:00.000Z'), ConflictException, 409);
       expect(cancelled.message).toBe(
-        'Esta consulta está cancelada e não pode ser remarcada. Só consultas agendadas podem ser remarcadas.',
+        'Esta consulta está cancelada e não pode ser remarcada. Só consultas agendadas ou confirmadas podem ser remarcadas.',
       );
       const completed = expectHttpError(() => reschedule('apt-3', '2026-11-23T13:00:00.000Z'), ConflictException, 409);
       expect(completed.message).toBe(
-        'Esta consulta está concluída e não pode ser remarcada. Só consultas agendadas podem ser remarcadas.',
+        'Esta consulta está concluída e não pode ser remarcada. Só consultas agendadas ou confirmadas podem ser remarcadas.',
       );
     });
 
@@ -526,15 +539,155 @@ describe('AppointmentsService', () => {
       expect(service.findOne('apt-30').startsAt).toBe('2026-11-19T12:30:00.000Z');
     });
 
-    it('scheduledOverlapping lists only scheduled appointments, of one professional or of everyone', () => {
+    it('openOverlapping lists only open (scheduled or confirmed) appointments, of one professional or of everyone', () => {
       // 16/11 08:00-14:30 BRT (11:00-17:30Z): apt-1, apt-11, apt-12 (pro-1), apt-2, apt-14 (pro-2), apt-15 (pro-3);
-      // apt-13 (cancelled, 17:00Z) is left out.
+      // apt-13 (cancelled, 17:00Z) is left out; apt-12 is confirmed and still counts.
+      service.confirm('apt-12');
       const start = new Date('2026-11-16T11:00:00.000Z');
       const end = new Date('2026-11-16T17:30:00.000Z');
-      expect(service.scheduledOverlapping('pro-1', start, end).map((a) => a.id)).toEqual(['apt-1', 'apt-11', 'apt-12']);
-      expect(service.scheduledOverlapping(null, start, end).map((a) => a.id)).toEqual([
+      expect(service.openOverlapping('pro-1', start, end).map((a) => a.id)).toEqual(['apt-1', 'apt-11', 'apt-12']);
+      expect(service.openOverlapping(null, start, end).map((a) => a.id)).toEqual([
         'apt-1', 'apt-11', 'apt-2', 'apt-14', 'apt-12', 'apt-15',
       ]);
+    });
+  });
+
+  describe('status changes and history', () => {
+    // apt-1: pat-1 with pro-1 on Monday 16/11/2026 at 08:00 BRT (11:00Z). Before it: NOW (13/11).
+    const START = new Date('2026-11-16T11:00:00.000Z');
+
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ['Date'] });
+      vi.setSystemTime(NOW);
+    });
+
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it('confirm, then cancel, before the start; each change goes to the history', () => {
+      expect(service.confirm('apt-1').status).toBe('confirmed');
+      vi.setSystemTime(new Date('2026-11-14T12:00:00.000Z'));
+      expect(service.cancel('apt-1', '  Paciente pediu  ').status).toBe('cancelled');
+
+      expect(service.history('apt-1')).toEqual([
+        {
+          id: expect.any(String),
+          appointmentId: 'apt-1',
+          action: 'confirm',
+          previousStatus: 'scheduled',
+          newStatus: 'confirmed',
+          reason: null,
+          changedAt: '2026-11-13T12:00:00.000Z',
+        },
+        {
+          id: expect.any(String),
+          appointmentId: 'apt-1',
+          action: 'cancel',
+          previousStatus: 'confirmed',
+          newStatus: 'cancelled',
+          reason: 'Paciente pediu', // trimmed
+          changedAt: '2026-11-14T12:00:00.000Z',
+        },
+      ]);
+    });
+
+    it('complete and no-show from the start on', () => {
+      vi.setSystemTime(new Date('2026-11-16T12:00:00.000Z')); // 09:00 BRT: apt-1 (08:00) and apt-11 (09:00) started
+      expect(service.complete('apt-1').status).toBe('completed');
+      expect(service.noShow('apt-11', 'Não veio').status).toBe('no_show');
+      expect(service.history('apt-11')[0]).toMatchObject({ action: 'no_show', previousStatus: 'scheduled', newStatus: 'no_show', reason: 'Não veio' });
+    });
+
+    it('a blank or null reason is stored as null', () => {
+      service.confirm('apt-1', '   ');
+      service.cancel('apt-11', null);
+      expect(service.history('apt-1')[0].reason).toBeNull();
+      expect(service.history('apt-11')[0].reason).toBeNull();
+    });
+
+    it('a refusal changes nothing and is not recorded', () => {
+      expectHttpError(() => service.complete('apt-1'), ConflictException, 409); // too early
+      service.confirm('apt-1');
+      expectHttpError(() => service.confirm('apt-1'), ConflictException, 409); // same status
+      vi.setSystemTime(START);
+      expectHttpError(() => service.cancel('apt-1'), ConflictException, 409); // too late
+      expect(service.findOne('apt-1').status).toBe('confirmed');
+      expect(service.history('apt-1').map((c) => c.action)).toEqual(['confirm']);
+    });
+
+    it('404 for an unknown appointment, before any rule', () => {
+      for (const change of [
+        () => service.confirm('apt-999'),
+        () => service.cancel('apt-999'),
+        () => service.complete('apt-999'),
+        () => service.noShow('apt-999'),
+        () => service.history('apt-999'),
+      ]) {
+        expect(change).toThrow(new NotFoundException('Consulta não encontrada.'));
+      }
+    });
+
+    it('rescheduling a scheduled appointment keeps the status and records nothing', () => {
+      service.reschedule('apt-1', { startsAt: '2026-11-23T11:00:00.000Z' });
+      expect(service.findOne('apt-1').status).toBe('scheduled');
+      expect(service.history('apt-1')).toEqual([]);
+    });
+
+    it('rescheduling a confirmed appointment puts it back to scheduled and records it', () => {
+      service.confirm('apt-1');
+      service.reschedule('apt-1', { startsAt: '2026-11-23T11:00:00.000Z' });
+      expect(service.findOne('apt-1').status).toBe('scheduled');
+      expect(service.history('apt-1').map(({ action, previousStatus, newStatus, reason }) => ({ action, previousStatus, newStatus, reason }))).toEqual([
+        { action: 'confirm', previousStatus: 'scheduled', newStatus: 'confirmed', reason: null },
+        { action: 'reschedule', previousStatus: 'confirmed', newStatus: 'scheduled', reason: null },
+      ]);
+    });
+
+    it('a refused reschedule of a confirmed appointment keeps it confirmed, at the old time', () => {
+      service.confirm('apt-30');
+      expectHttpError(() => service.reschedule('apt-30', { startsAt: '2026-11-19T17:30:00.000Z' }), ConflictException, 409); // apt-31
+      expect(service.findOne('apt-30')).toMatchObject({ status: 'confirmed', startsAt: '2026-11-19T12:30:00.000Z' });
+      expect(service.history('apt-30')).toHaveLength(1);
+    });
+
+    it('cannot reschedule once the appointment started', () => {
+      vi.setSystemTime(START);
+      const error = expectHttpError(() => service.reschedule('apt-1', { startsAt: '2026-11-23T11:00:00.000Z' }), ConflictException, 409);
+      expect(error.message).toBe(
+        'Esta consulta começou em 16/11/2026 às 08:00 (horário de Brasília) e não pode mais ser remarcada. ' +
+          'Marque a consulta como concluída ou como falta.',
+      );
+    });
+
+    it('a confirmed appointment still holds its slot; cancelled frees it, final statuses keep it', () => {
+      service.confirm('apt-1');
+      expectHttpError(() => service.create({ ...base, startsAt: '2026-11-16T11:00:00.000Z' }), ConflictException, 409);
+      vi.setSystemTime(START);
+      service.noShow('apt-1');
+      // A no-show (or completed) appointment is not cancelled, so its slot stays taken.
+      expect(service.activeOverlapping(START, new Date('2026-11-16T11:30:00.000Z')).map((a) => a.id)).toEqual(['apt-1']);
+    });
+
+    it('the seed appointments start without history', () => {
+      expect(service.history('apt-3')).toEqual([]);
+    });
+  });
+
+  describe('StatusChangeDto reason validation', () => {
+    const reasonErrors = (body: object) =>
+      validateSync(plainToInstance(StatusChangeDto, body)).flatMap((e) => Object.values(e.constraints ?? {}));
+
+    it('accepts no reason, null, blank and up to 500 characters', () => {
+      expect(reasonErrors({})).toEqual([]);
+      expect(reasonErrors({ reason: null })).toEqual([]);
+      expect(reasonErrors({ reason: '   ' })).toEqual([]);
+      expect(reasonErrors({ reason: 'x'.repeat(500) })).toEqual([]);
+    });
+
+    it('rejects more than 500 characters and a non-text reason', () => {
+      expect(reasonErrors({ reason: 'x'.repeat(501) })).toEqual(['O motivo (reason) pode ter no máximo 500 caracteres.']);
+      expect(reasonErrors({ reason: 42 })).toContain('O motivo (reason) deve ser um texto.');
     });
   });
 

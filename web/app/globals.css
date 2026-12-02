@@ -154,6 +154,16 @@ textarea {
   color: #166534;
 }
 
+.status-confirmed .badge {
+  background: #ccfbf1;
+  color: #115e59;
+}
+
+.status-no_show .badge {
+  background: #fee2e2;
+  color: #991b1b;
+}
+
 table {
   width: 100%;
   border-collapse: collapse;

@@ -82,6 +82,12 @@ describe('ProfessionalsAdminService', () => {
     expect(conflict.appointments.map((a) => a.id)).toEqual(['apt-31', 'apt-37']);
   });
 
+  it('confirmed appointments are open and block the change like scheduled ones', () => {
+    for (const id of ['apt-19', 'apt-26', 'apt-31', 'apt-37']) ctx.appointments.confirm(id);
+    const conflict = conflictOf(() => ctx.admin.update('pro-1', { workEnd: '14:00' }));
+    expect(conflict.appointments.map((a) => a.id)).toEqual(['apt-19', 'apt-26', 'apt-31', 'apt-37']);
+  });
+
   it('cancelled appointments do not block the change', () => {
     for (const id of ['apt-19', 'apt-26', 'apt-31', 'apt-37']) ctx.appointments.cancel(id);
     expect(ctx.admin.update('pro-1', { workEnd: '14:00' }).workEnd).toBe('14:00');

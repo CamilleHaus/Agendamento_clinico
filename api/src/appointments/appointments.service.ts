@@ -6,7 +6,8 @@ import {
 } from '@nestjs/common';
 import { randomUUID } from 'crypto';
 import { appointments as seed } from '../data/seed.js';
-import { Appointment } from './appointment.entity.js';
+import { Appointment, AppointmentStatus } from './appointment.entity.js';
+import { AppointmentAction, isOpen, nextStatus, StatusChange } from './appointment-status.js';
 import { CreateAppointmentDto } from './dto/create-appointment.dto.js';
 import { RescheduleAppointmentDto } from './dto/reschedule-appointment.dto.js';
 import { PatientsService } from '../patients/patients.service.js';
@@ -38,6 +39,8 @@ function timeRange(a: Appointment): string {
 @Injectable()
 export class AppointmentsService {
   private items: Appointment[] = seed.map((a) => ({ ...a }));
+  /** Status history, in memory like the rest of the data; the seed appointments start without history. */
+  private changes: StatusChange[] = [];
 
   constructor(
     private readonly patients: PatientsService,
@@ -75,16 +78,61 @@ export class AppointmentsService {
     return appointment;
   }
 
-  /** Moves a scheduled appointment to a new date and time; everything else (including the ID) stays. */
+  /**
+   * Moves an open appointment, before it starts, to a new date and time; everything else (including
+   * the ID) stays. A confirmed appointment goes back to scheduled: the confirmation was for the old
+   * time, and that change goes to the history.
+   */
   reschedule(id: string, dto: RescheduleAppointmentDto) {
     const appointment = this.findOne(id);
-    if (appointment.status !== 'scheduled') {
-      const status = appointment.status === 'cancelled' ? 'cancelada' : 'concluída';
-      throw new ConflictException(`Esta consulta está ${status} e não pode ser remarcada. Só consultas agendadas podem ser remarcadas.`);
-    }
+    const status = nextStatus(appointment, 'reschedule', new Date());
     const start = this.validateSlot({ ...appointment, startsAt: dto.startsAt }, appointment.id);
     appointment.startsAt = start.toISOString();
+    if (status !== appointment.status) this.record(appointment, 'reschedule', status, null);
     return appointment;
+  }
+
+  confirm(id: string, reason?: string | null) {
+    return this.changeStatus(id, 'confirm', reason);
+  }
+
+  cancel(id: string, reason?: string | null) {
+    return this.changeStatus(id, 'cancel', reason);
+  }
+
+  complete(id: string, reason?: string | null) {
+    return this.changeStatus(id, 'complete', reason);
+  }
+
+  noShow(id: string, reason?: string | null) {
+    return this.changeStatus(id, 'no_show', reason);
+  }
+
+  /** Successful status changes of the appointment, oldest first. 404 for an unknown appointment. */
+  history(id: string): StatusChange[] {
+    this.findOne(id);
+    return this.changes.filter((c) => c.appointmentId === id);
+  }
+
+  /** 404 first, then the transition rules (409); only a successful change is recorded. */
+  private changeStatus(id: string, action: Exclude<AppointmentAction, 'reschedule'>, reason?: string | null) {
+    const appointment = this.findOne(id);
+    const status = nextStatus(appointment, action, new Date());
+    this.record(appointment, action, status, reason?.trim() || null);
+    return appointment;
+  }
+
+  private record(appointment: Appointment, action: AppointmentAction, newStatus: AppointmentStatus, reason: string | null) {
+    this.changes.push({
+      id: randomUUID(),
+      appointmentId: appointment.id,
+      action,
+      previousStatus: appointment.status,
+      newStatus,
+      reason,
+      changedAt: new Date().toISOString(),
+    });
+    appointment.status = newStatus;
   }
 
   /**
@@ -174,19 +222,13 @@ export class AppointmentsService {
   }
 
   /**
-   * Scheduled appointments overlapping [start, end): of one professional, or of everyone when
-   * `professionalId` is null. Used to refuse a schedule block over existing appointments.
+   * Open (scheduled or confirmed) appointments overlapping [start, end): of one professional, or of
+   * everyone when `professionalId` is null. Used to refuse a schedule block over existing appointments.
    */
-  scheduledOverlapping(professionalId: string | null, start: Date, end: Date): Appointment[] {
+  openOverlapping(professionalId: string | null, start: Date, end: Date): Appointment[] {
     return this.items
-      .filter((a) => a.status === 'scheduled' && overlaps(a, start, end))
+      .filter((a) => isOpen(a.status) && overlaps(a, start, end))
       .filter((a) => professionalId === null || a.professionalId === professionalId)
       .sort((a, b) => a.startsAt.localeCompare(b.startsAt));
-  }
-
-  cancel(id: string) {
-    const appointment = this.findOne(id);
-    appointment.status = 'cancelled';
-    return appointment;
   }
 }

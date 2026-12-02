@@ -139,6 +139,21 @@ describe('BlocksService', () => {
       ]);
     });
 
+    it('a confirmed appointment is open and blocks the block like a scheduled one', () => {
+      ctx.appointments.confirm('apt-30');
+      const error = expectHttpError(
+        () => ctx.blocks.create({ ...meeting, startsAt: '2026-11-19T12:00:00.000Z', endsAt: '2026-11-19T14:00:00.000Z' }),
+        ConflictException,
+      );
+      expect((error.getResponse() as { appointments: { id: string }[] }).appointments.map((a) => a.id)).toEqual(['apt-30']);
+    });
+
+    it('ignores a no-show appointment', () => {
+      vi.setSystemTime(new Date('2026-11-19T12:30:00.000Z')); // apt-30 starts
+      ctx.appointments.noShow('apt-30');
+      expect(ctx.blocks.create({ ...meeting, startsAt: '2026-11-19T12:00:00.000Z', endsAt: '2026-11-19T13:00:00.000Z' }).id).toBeTruthy();
+    });
+
     it('ignores cancelled and completed appointments, and touching ones', () => {
       ctx.appointments.cancel('apt-30');
       expect(ctx.blocks.create({ ...meeting, startsAt: '2026-11-19T12:00:00.000Z', endsAt: '2026-11-19T14:00:00.000Z' }).id).toBeTruthy();
